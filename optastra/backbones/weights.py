@@ -7,6 +7,7 @@ The same backbone is stored under different key prefixes depending on the
 model that trained it:
 
     BYOLModel                 online_backbone.layer1.0.conv1.weight
+    DINOModel                 teacher_backbone.layer1.0.conv1.weight  (or student_backbone.)
     SimCLRModel               backbone.layer1.0.conv1.weight
     build_sequential_model    0.layer1.0.conv1.weight
     torch.compile(model)      _orig_mod.<any of the above>
@@ -30,7 +31,9 @@ __all__ = ["load_backbone_weights", "export_backbone", "read_state_dict"]
 # Prepended to every key by a wrapper around the whole model, never part of a real module name.
 WRAPPER_PREFIXES = ("_orig_mod.", "module.")   # torch.compile, DataParallel/DDP
 # Where the backbone lives inside the models optastra builds, in order of preference.
-KNOWN_PREFIXES = ("", "online_backbone.", "backbone.", "0.")
+# DINO's teacher is listed and its student is not: the EMA teacher is the better backbone and the one
+# the method publishes. Pass prefix="student_backbone." for the student.
+KNOWN_PREFIXES = ("", "online_backbone.", "teacher_backbone.", "backbone.", "0.")
 
 
 def read_state_dict(source: str | os.PathLike | Mapping[str, Any]) -> dict[str, torch.Tensor]:
@@ -80,7 +83,7 @@ def load_backbone_weights(
 
     :param prefix: key prefix the backbone sits under in `source`, e.g.
         "online_backbone.". None = auto-detect: the first of
-        "", "online_backbone.", "backbone.", "0." that matches the most of
+        "", "online_backbone.", "teacher_backbone.", "backbone.", "0." that matches the most of
         the backbone's keys.
     :param strict: raise if any backbone key is missing from `source`, or
         `source` has keys under `prefix` the backbone doesn't know.
@@ -123,7 +126,8 @@ def export_backbone(
     `Backbone.create(name, weights=out_path)` loads directly.
 
     :param prefix: key prefix of the backbone inside the checkpoint. None =
-        the first of "online_backbone.", "backbone.", "0." present in it.
+        the first of "online_backbone.", "teacher_backbone.", "backbone.",
+        "0." present in it.
     :return: the exported state_dict.
     """
     state_dict = read_state_dict(checkpoint_path)

@@ -54,6 +54,8 @@ class ViT(Backbone):
     patch count at the reference ``img_size``; forward() accepts any input size
     (learned positions are interpolated, sin-cos positions are recomputed).
     """
+    supports_patch_mask = True
+
     def __init__(self, cfg: ViTConfig):
         super().__init__()
         self.cfg = cfg
@@ -103,12 +105,30 @@ class ViT(Backbone):
                 nn.init.ones_(m.weight)
                 nn.init.zeros_(m.bias)
 
-    def forward(self, images: torch.Tensor) -> FeatureMaps:
+    def forward(
+            self,
+            images: torch.Tensor,
+            patch_mask: torch.Tensor | None = None,
+            mask_token: torch.Tensor | None = None,
+        ) -> FeatureMaps:
+        """
+        :param images: (B, C, H, W).
+        :param patch_mask: optional (B, num_patches) bool, True = replace this patch's
+            embedding by `mask_token` (it keeps its position). Row-major over the patch grid.
+        :param mask_token: (embed_dim,), required with `patch_mask`. The caller owns this
+            parameter, so a ViT that is never masked carries no unused weight.
+        """
+        if (patch_mask is None) != (mask_token is None):
+            raise ValueError("patch_mask and mask_token must be given together.")
         B, _, H, W = images.shape
         grid_size = (H // self.cfg.patch_size, W // self.cfg.patch_size)
 
         # Create patch embeddings, prepend the cls token and add positional embeddings
         x = self.patch_embed(images)                           # (B, num_patches, embed_dim)
+        if patch_mask is not None:
+            if patch_mask.shape != x.shape[:2]:
+                raise ValueError(f"patch_mask has shape {tuple(patch_mask.shape)}, expected {tuple(x.shape[:2])}.")
+            x = torch.where(patch_mask.unsqueeze(-1), mask_token.to(x.dtype), x)
         if self.cls_token is not None:
             x = torch.cat([self.cls_token.expand(B, -1, -1), x], dim=1)   # (B, 1 + num_patches, embed_dim)
         x = self.pos_dropout(self.pos_embed(x, grid_size))

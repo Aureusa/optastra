@@ -113,6 +113,52 @@ model = build_sequential_model(("resnet50", {"weights": "backbone.pt"}), ["globa
   uses its pretrained statistics, as in the SimCLR/MoCo/BYOL linear protocol);
   `FreezeBackboneHook(eval_mode=False)` freezes only the weights.
 
+### DINO: one method for CNNs and ViTs
+
+*Script: `15_dino_multicrop.py`*
+
+`"dino"` trains any backbone, so it suits comparisons between architectures.
+A student matches an EMA teacher across views. The teacher sees only the large
+"global" views, the student also sees smaller "local" ones:
+
+```python
+algo = Algorithm.create("dino", backbone="convnext_tiny",
+                        freeze_prototypes_steps=steps_per_epoch,
+                        teacher_temp_warmup_steps=30 * steps_per_epoch)
+views = Transform.create("multi_view", views=[
+    {"transforms": [("random_resized_crop", {"size": 224, "scale": (0.32, 1.0)}), ...], "count": 2},   # global, first
+    {"transforms": [("random_resized_crop", {"size": 96, "scale": (0.05, 0.32)}), ...], "count": 8},   # local
+])
+hooks = algo.hooks() + [SchedulerHook(scheduler), WeightDecayScheduleHook(0.04, 0.4)]
+```
+
+- **Views.** A group is any transform pipeline plus a count. Changing how views
+  are cropped means naming another transform. The first `num_global_views` (2)
+  views must be the global ones, all of one size.
+- **Local views assume that a small crop still shows what the image is about.**
+  If your subject is small or its context matters, crop less aggressively, or
+  leave the local group out (DINO works with two global views, less well).
+- **Steps, not epochs.** The two durations above default to ImageNet's 1250
+  steps per epoch. Always set them for your own data.
+- **ViTs** can add iBOT's masked-patch loss, which trains the patch tokens and
+  not only the CLS token: `Algorithm.create("ibot", backbone="vit_small")`, or
+  `patch_loss_weight=1.0` on `"dino"`. `masker=` selects the masking
+  (`block_patch_mask`, `random_patch_mask`, or your own `PatchMasker`).
+- `teacher_targets="sinkhorn"` replaces centring by Sinkhorn-Knopp, and
+  `koleo_weight=0.1` adds DINOv2's KoLeo term. Both work with every backbone.
+- **Watch for collapse** with `trainer.evaluate`: `dino_teacher_entropy` near 1
+  or `dino_marginal_entropy` near 0. The usual cures are a lower
+  `teacher_temp` (e.g. a constant 0.04) or a longer warmup.
+- **BatchNorm backbones** (ResNet) show a validation loss far above the training
+  loss, because the student's running statistics mix global and local views. Judge
+  them by the entropies or a k-NN / linear probe on the teacher, which only sees
+  global views.
+- `weights=` and `export_backbone` pick the *teacher's* backbone. Pass
+  `weights_prefix="student_backbone."` for the student's.
+- The original recipe uses AdamW with lr = 0.0005 * batch / 256, a 10-epoch
+  warmup and `clip_grad_norm=3.0`. For ViTs it adds `drop_path_rate=0.1`, which
+  the teacher ignores.
+
 ## 4. Detect objects
 
 *Script: `07_object_detection.py`*

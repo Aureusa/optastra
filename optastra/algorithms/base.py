@@ -9,12 +9,13 @@ from ..backbones.base import Backbone
 from ..core.component_ref import ComponentRef
 from ..core.registry import FamilyRegistry
 from ..necks.base import Neck
+from ..nn.features import FeatureMaps
 from ..nn.blocks.readout.mlp import MLP
 from ..tasks.base import Task, Stage
 from ..training.hooks.base import Hook
 
 
-__all__ = ["Algorithm", "AlgorithmHook", "MLPHeadConfig", "build_encoder", "encode_pooled"]
+__all__ = ["Algorithm", "AlgorithmHook", "MLPHeadConfig", "build_encoder", "encode_features", "encode_pooled"]
 
 
 class Algorithm(Task):
@@ -154,14 +155,21 @@ def build_encoder(backbone: ComponentRef, neck: ComponentRef | None) -> tuple[Ba
     return bb, nk, out_spec.embed_dim
 
 
-def encode_pooled(backbone: nn.Module, neck: nn.Module | None, x: torch.Tensor) -> torch.Tensor:
-    """backbone (+ neck) -> the pooled (B, D) embedding SSL projectors consume."""
-    feats = backbone(x)
-    if neck is not None:
-        feats = neck(feats)
+def encode_features(
+        backbone: nn.Module, neck: nn.Module | None, x: torch.Tensor, **backbone_kwargs,
+    ) -> tuple[torch.Tensor, FeatureMaps]:
+    """backbone (+ neck) -> (pooled (B, D) embedding, the backbone's own FeatureMaps).
+    `backbone_kwargs` go to the backbone, e.g. a ViT's `patch_mask`."""
+    backbone_feats = backbone(x, **backbone_kwargs)
+    feats = neck(backbone_feats) if neck is not None else backbone_feats
     if feats.pooled is None:
         raise ValueError(
             f"{type(neck or backbone).__name__} returned no `pooled` embedding. SSL models need a "
             "pooled output: add a pooling neck (e.g. 'global_avg_pool') after a spatial backbone."
         )
-    return feats.pooled
+    return feats.pooled, backbone_feats
+
+
+def encode_pooled(backbone: nn.Module, neck: nn.Module | None, x: torch.Tensor) -> torch.Tensor:
+    """backbone (+ neck) -> the pooled (B, D) embedding SSL projectors consume."""
+    return encode_features(backbone, neck, x)[0]

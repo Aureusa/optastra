@@ -27,7 +27,7 @@ import torch.distributed as dist
 __all__ = [
     "env_world_size", "init_distributed", "cleanup",
     "is_distributed", "get_rank", "get_local_rank", "get_world_size", "is_main_process",
-    "barrier", "all_reduce_mean", "broadcast_object", "sum_across_processes",
+    "barrier", "all_reduce_mean", "all_reduce_sum", "broadcast_object", "sum_across_processes",
 ]
 
 
@@ -110,6 +110,15 @@ def all_reduce_mean(tensor: torch.Tensor) -> torch.Tensor:
     tensor = tensor.detach().clone()
     dist.all_reduce(tensor)
     return tensor / get_world_size()
+
+
+def all_reduce_sum(tensor: torch.Tensor) -> torch.Tensor:
+    """Sum of `tensor` over all processes (a copy; the input is untouched)."""
+    if not is_distributed():
+        return tensor
+    tensor = tensor.detach().clone()
+    dist.all_reduce(tensor)
+    return tensor
 
 
 def broadcast_object(obj: Any) -> Any:

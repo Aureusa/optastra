@@ -36,9 +36,10 @@ Most of this README describes the design and its goals. Implemented today:
   (R-CNN, or DETR's Hungarian set loss with `detr_criterion`), and point detection.
 - **Architectures:** Fast / Faster / Mask R-CNN; DETR, Conditional DETR, DAB-DETR
   and a point-detection DETR (`point_detr_r18_fpn`).
-- **Self-supervised pretraining:** SimCLR and BYOL (EMA teacher with a
-  cosine momentum schedule), built from config with any registered
-  backbone; `export_backbone` hands the pretrained weights to a
+- **Self-supervised pretraining:** SimCLR, BYOL (EMA teacher with a
+  cosine momentum schedule) and DINO (multi-crop self-distillation), built
+  from config with any registered backbone; for ViTs, iBOT's masked-patch
+  loss; optional KoLeo regulariser; `export_backbone` hands the pretrained weights to a
   downstream task (see `examples/06_ssl_pretrain_then_finetune.py`).
 - **Transforms:** geometric ops move boxes and masks with the image;
   photometric ops handle any channel count and float / high-dynamic-range
@@ -162,10 +163,11 @@ Examples:
 
 **Algorithms**
 
-* DINOv2
-* MAE
+* DINO, iBOT
+* DINOv2 *(planned)*
+* MAE *(planned)*
 * SimCLR
-* CLIP
+* CLIP *(planned)*
 * BYOL
 
 A ViT is an architecture.
@@ -280,7 +282,7 @@ optastra/
     necks/                  fpn.py, pool.py
     heads/                  classification.py, regression.py, mask.py, roi_head.py
     tasks/                  classification.py, detection.py
-    algorithms/             simclr/, byol/  (self-supervised pretraining)
+    algorithms/             simclr/, byol/, dino/, masking.py  (self-supervised pretraining)
     architectures/          fast_rcnn.py, faster_rcnn.py, masked_rcnn.py
 
     proposal_generators/    rpn.py

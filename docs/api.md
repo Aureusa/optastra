@@ -60,6 +60,12 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.algorithms.byol
 ::: optastra.algorithms.byol.model
 ::: optastra.algorithms.byol.routine
+::: optastra.algorithms.dino
+::: optastra.algorithms.dino.head
+::: optastra.algorithms.dino.model
+::: optastra.algorithms.dino.routine
+::: optastra.algorithms.dino.targets
+::: optastra.algorithms.masking
 ::: optastra.algorithms.simclr
 ::: optastra.algorithms.simclr.model
 ::: optastra.algorithms.simclr.routine
@@ -123,6 +129,7 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.training.hooks.resume
 ::: optastra.training.hooks.scheduler
 ::: optastra.training.hooks.vis
+::: optastra.training.hooks.weight_decay
 ::: optastra.training.hooks.writer
 ::: optastra.training.logging_config
 ::: optastra.training.state

@@ -16,7 +16,7 @@ def test_algorithms_have_their_own_registry_family():
 
 
 def test_algorithm_and_task_registries_do_not_leak_into_each_other():
-    assert {"byol", "simclr"} <= set(Algorithm.list_all())
+    assert {"byol", "simclr", "dino", "ibot"} <= set(Algorithm.list_all())
     assert "classification_task" not in Algorithm.list_all()
     assert not {"byol", "simclr"} & set(Task.list_all())
 
@@ -74,5 +74,5 @@ def test_simclr_and_byol_create_their_algorithm_classes():
 
 
 def test_algorithms_declare_multiview_collate():
-    for name in ("simclr", "byol"):
+    for name in ("simclr", "byol", "dino", "ibot"):
         assert Algorithm.create(name).collate == "multiview"

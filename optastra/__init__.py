@@ -36,6 +36,7 @@ from .heads import Head
 from .tasks import Task
 from .decoders import Decoder
 from .algorithms.base import Algorithm
+from .algorithms.masking import PatchMasker
 from .architectures import Architecture
 from .proposal_generators import ProposalGenerator
 from .region_extractors import RegionExtractor
@@ -68,6 +69,7 @@ __all__ = [
     "Decoder",
     "Task",
     "Algorithm",
+    "PatchMasker",
     "Architecture",
     "ProposalGenerator",
     "RegionExtractor",

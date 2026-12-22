@@ -16,7 +16,7 @@ import torch
 import torch.multiprocessing as mp
 import torch.nn as nn
 
-from optastra import Optimizer, Sample, Task, Trainer, build_dataloader
+from optastra import Algorithm, Optimizer, Sample, Task, Trainer, build_dataloader
 from optastra.core import distributed as dist_utils
 from optastra.data import ShardedSampler
 from optastra.nn.features import HeadOutput
@@ -237,3 +237,47 @@ def test_ddp_side_effects_happen_once_and_resume_is_exact(tmp_path):
         result = torch.load(tmp_path / f"resume_rank{rank}.pt")
         for key, value in result["reference"].items():
             assert torch.equal(result["resumed"][key], value), (rank, key)
+
+
+# --- DINO: teacher targets are balanced over the global batch -----------------------
+
+DINO_CONFIGS = [
+    {"name": "dino", "teacher_targets": "centering"},
+    {"name": "dino", "teacher_targets": "sinkhorn"},
+    # Masks are random per process, so there is no single-process equivalent. These check that ranks
+    # stay in sync and that every parameter is used, also while no patch is masked.
+    {"name": "ibot", "teacher_targets": "centering", "masker": ("block_patch_mask", {"probability": 0.0})},
+    {"name": "ibot", "teacher_targets": "sinkhorn", "masker": ("random_patch_mask", {"probability": 0.5})},
+]
+
+
+def _train_dino(cfg: dict, shard: slice) -> dict:
+    torch.manual_seed(0)
+    cfg = dict(cfg)
+    algo = Algorithm.create(
+        cfg.pop("name"), backbone=("vit_tiny", {"img_size": 16, "patch_size": 8, "depth": 1, "embed_dim": 24}),
+        head={"hidden_dim": 16, "bottleneck_dim": 8, "num_prototypes": 12}, freeze_prototypes_steps=1, **cfg,
+    )
+    model = algo.build_model()
+    g = torch.Generator().manual_seed(1)
+    loader = [{"views": [torch.randn(8, 3, s, s, generator=g)[shard] for s in (16, 16, 8)]} for _ in range(4)]
+    torch.manual_seed(shard.start or 0)   # different masks on each rank
+    trainer = Trainer(model, algo, Optimizer.create("sgd", model, lr=0.1), hooks=algo.hooks(), device="cpu")
+    trainer.train(loader, max_iter=4)
+    return model.state_dict()
+
+
+def _dino_worker(rank: int, out_dir: str) -> None:
+    torch.save([_train_dino(cfg, slice(rank, None, WORLD_SIZE)) for cfg in DINO_CONFIGS],
+               os.path.join(out_dir, f"dino_rank{rank}.pt"))
+
+
+def test_dino_two_processes_match_one(tmp_path):
+    _launch(_dino_worker, tmp_path)
+    ranks = [torch.load(tmp_path / f"dino_rank{r}.pt") for r in range(WORLD_SIZE)]
+    for i, cfg in enumerate(DINO_CONFIGS):
+        for key, value in ranks[0][i].items():
+            torch.testing.assert_close(ranks[1][i][key], value, msg=f"{cfg}: {key}")
+        if cfg["name"] == "dino":
+            for key, value in _train_dino(cfg, slice(None)).items():
+                torch.testing.assert_close(ranks[0][i][key], value, rtol=1e-4, atol=1e-5, msg=f"{cfg}: {key}")

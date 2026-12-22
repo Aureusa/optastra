@@ -154,3 +154,35 @@ def test_vit_fpn_builds_and_forwards():
 
     out = fpn(backbone(torch.randn(2, 3, 32, 32)))
     assert out.feature_maps["P3"].shape == (2, 64, 4, 4)
+
+
+def test_patch_mask_replaces_embeddings_but_keeps_positions():
+    vit = Backbone.create("vit_tiny", img_size=32, patch_size=8, depth=1).eval()
+    images = torch.randn(2, 3, 32, 32)
+    token = torch.randn(192)
+    keys = set(vit.state_dict())
+
+    none = vit(images, patch_mask=torch.zeros(2, 16, dtype=torch.bool), mask_token=token)
+    assert torch.equal(none.patch_tokens, vit(images).patch_tokens)
+
+    mask = torch.zeros(2, 16, dtype=torch.bool)
+    mask[0, 5] = True   # row 1, column 1
+    out = vit(images, patch_mask=mask, mask_token=token)
+    assert torch.equal(out.patch_tokens[1], vit(images).patch_tokens[1])
+    assert not torch.allclose(out.patch_tokens[0], vit(images).patch_tokens[0])
+    # the pixels under a masked patch are invisible, all others are not
+    hidden, visible = images.clone(), images.clone()
+    hidden[0, :, 8:16, 8:16] += 1.0
+    visible[0, :, 8:16, 16:24] += 1.0
+    assert torch.equal(vit(hidden, patch_mask=mask, mask_token=token).patch_tokens, out.patch_tokens)
+    assert not torch.allclose(vit(visible, patch_mask=mask, mask_token=token).patch_tokens, out.patch_tokens)
+    # two masked patches differ by their position only
+    both = vit(images, patch_mask=torch.ones(2, 16, dtype=torch.bool), mask_token=token).patch_tokens
+    torch.testing.assert_close(both[0], both[1])
+    assert not torch.allclose(both[0, 0], both[0, 1])
+
+    assert set(vit.state_dict()) == keys and vit.supports_patch_mask
+    with pytest.raises(ValueError, match="together"):
+        vit(images, patch_mask=mask)
+    with pytest.raises(ValueError, match="patch_mask has shape"):
+        vit(images, patch_mask=mask[:, :9], mask_token=token)

@@ -148,6 +148,26 @@ def my_transform_strong(cfg: MyTransformConfig) -> MyTransform:
   and grayscale use the band mean for C != 3. See
   `optastra/transforms/functional.py` for the full rules.
 
+## Recipe: add a new PatchMasker
+
+Decides which patches a masked-image objective (`ibot`) hides. The base class
+handles the ratio, the share of masked images and the seeding; you choose the
+patches:
+
+```python
+@PatchMasker.register(config=PatchMaskConfig(ratio=(0.2, 0.4)))
+def my_mask(cfg): return MyMask(cfg)
+
+class MyMask(PatchMasker):
+    def sample_mask(self, grid_size, count, rng):   # rng: numpy Generator
+        ...                                         # (h, w) bool array with `count` True entries
+
+Algorithm.create("ibot", masker="my_mask")
+```
+
+A backbone can be masked if it sets `supports_patch_mask = True` and its
+`forward` takes `patch_mask` and `mask_token`, as `ViT` does.
+
 ## Recipe: add a new Task
 
 Subclass `Task` and implement the abstract methods

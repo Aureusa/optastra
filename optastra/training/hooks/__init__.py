@@ -12,6 +12,7 @@ from .logging import ConsoleLoggerHook
 from .resume import ResumeHook
 from .scheduler import SchedulerHook
 from .vis import VisualizerHook
+from .weight_decay import WeightDecayScheduleHook
 from .writer import JSONWriterHook
 
 __all__ = [
@@ -30,5 +31,6 @@ __all__ = [
     "ResumeHook",
     "SchedulerHook",
     "VisualizerHook",
+    "WeightDecayScheduleHook",
     "JSONWriterHook",
 ]

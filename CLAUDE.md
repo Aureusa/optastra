@@ -69,7 +69,7 @@ The types that connect the parts are in `optastra/nn/features.py`:
 | --- | --- | --- |
 | `dense` / `default_collate` | `inputs` (B,C,H,W); `targets` dict of stacked tensors | regression / classification |
 | `ragged` | `inputs` padded bottom/right; `targets` list of per-image dicts; `image_sizes` list of (h, w); optional `rois` (R,5) | detection, point detection |
-| `multiview` | `views`: list of (B,C,H,W) | SSL algorithms |
+| `multiview` | `views`: list of (B,C,H,W); sizes may differ between views (DINO: global views first) | SSL algorithms |
 
 Target keys in `Sample.target`: classification `labels` (plural); regression `values`; detection `boxes`,
 `labels`, optional `masks`; point detection `points`.
@@ -113,12 +113,13 @@ Neck.create("fpn", backbone.out_spec, out_channels=128)   # SpecFactory: entrypo
 | `DetectionCriterion` (`criterion`), `Matcher`, `Sampler`, `Postprocessor` | `detection/` | Factory | parts used by the detection tasks |
 | `Task` | `tasks/` | Factory | plain object, not an `nn.Module` |
 | `Algorithm` | `algorithms/` | Factory | SSL method: a `Task` subclass with its own registry |
+| `PatchMasker` (`patch_masker`) | `algorithms/masking.py` | Factory | callable `(batch_size, grid) -> (B, N)` bool mask, for `ibot` |
 | `Optimizer` | `optim/` | custom `create(name, model, *, param_groups=ParamGroupConfig(), **cfg)` | a real `torch.optim` optimizer |
 | `Scheduler` | `optim/` | custom `create(name, optimizer, **cfg)` | a real `LRScheduler` |
 | `Transform`, `BatchTransform` | `transforms/` | Factory | callable on a `Sample` / on a collated batch |
 | `CollateFn` (`collate`) | `data/collate.py` | custom, no config | the function itself |
 
-Hooks, `Compose`, datasets and `losses/functional.py` are deliberately **not** registered.
+Hooks, `Compose`, datasets and the functions in `losses/` are deliberately **not** registered.
 Reusable layers live in `nn/layers/` (primitives) and `nn/blocks/` (convolution, transformer, readout,
 geometry). Look there before writing a layer.
 
@@ -197,11 +198,14 @@ contain autocast, device or DDP code. Compute precision-sensitive losses in `.fl
   the latest checkpoint in `output_dir`). Add `SchedulerHook`, `EvalHook` and early stopping yourself.
 - Share one `BestMetricTracker` between `BestCheckpointHook` and `EarlyStoppingHook`. Their
   `metric=` / `mode=` arguments are slated for removal (`training/hooks/TODO.md`).
-- SSL runs must pass `algo.hooks()` to the Trainer, or the BYOL target never updates.
+- SSL runs must pass `algo.hooks()` to the Trainer, or the BYOL target / DINO teacher never updates.
+- No hook runs between backward and `optimizer.step()`. To freeze a parameter for some steps, give it a zero
+  gradient in the forward pass (`DINOHead`, `freeze_prototypes`); a missing gradient breaks DDP. Also drop its
+  optimizer state while frozen, as `DINOTask` does: Adam counts the zero-gradient steps.
 - DDP: launch the same script with `torchrun --nproc_per_node=N`. `batch_size` is per process, and
   `build_dataloader` shards the data. An `IterableDataset` must shard itself.
 - Pretrained weights: `Backbone.create(name, weights=path)` accepts a state_dict or any optastra
-  checkpoint and detects the key prefix. Renaming `backbone` / `online_backbone` attributes breaks this
+  checkpoint and detects the key prefix. Renaming `backbone` / `online_backbone` / `teacher_backbone` attributes breaks this
   (`KNOWN_PREFIXES` in `backbones/weights.py`).
 
 ## Known traps
@@ -223,6 +227,8 @@ Current behaviour of the code. If you fix one, remove it from this list.
 - `warmup_cosine` requires `total_steps`. `ExperimentConfig` does not fill it in from `max_iter`.
 - `ExperimentConfig` covers only architecture, task, optimizer and scheduler. Its `seed`, `max_iter`,
   `batch_size` and `output_dir` are stored but nothing reads them.
+- DINO's durations (`teacher_temp_warmup_steps`, `freeze_prototypes_steps`) are in steps and default to
+  ImageNet-sized epochs. In a short run the defaults keep the prototypes frozen throughout.
 
 **Data and features**
 - Geometric transforms move `boxes`, `masks` and `mask`, but **not `points`**. Using them with
@@ -242,11 +248,12 @@ Current behaviour of the code. If you fix one, remove it from this list.
 **Docs that disagree with the code**
 - `docs/extending.md` says heads are validated for `out_spec`. They are not, and most heads set none.
 - `docs/api.md` does not list the decoder and DETR modules, and the README calls `losses/` an empty
-  placeholder although it holds `sigmoid_focal_loss`.
+  placeholder although it holds `sigmoid_focal_loss` and the self-distillation losses.
 
 ## Not implemented
 
-Swin, segmentation tasks, MAE, DINOv2, CLIP, multi-task training (a sketch is commented in
+Swin, segmentation tasks, MAE, CLIP, DINOv2 as a preset (its ingredients exist as options of `dino` / `ibot`: untied
+heads, Sinkhorn, KoLeo; not SwiGLU, register tokens or its efficiency work), multi-task training (a sketch is commented in
 `tasks/base.py`), mAP evaluation (detection reports losses and simple per-batch metrics) and tested
 multi-node training. The README also lists goals, so check its Status section or `list_all()` before
 assuming that something exists.

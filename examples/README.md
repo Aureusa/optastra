@@ -46,6 +46,7 @@ torchrun --nproc_per_node=2 examples/13_multi_gpu_ddp.py   # same script, 2 proc
 | `12_compare_backbones.py` | ResNet vs EfficientNet vs ConvNeXt vs ViT on the same data, where only the backbone reference changes: params, speed, and validation accuracy side by side. |
 | `13_multi_gpu_ddp.py` | Multi-GPU data-parallel training (DDP): the same script under `python` or `torchrun --nproc_per_node=2` -- sharded data, averaged gradients, exact sharded evaluation, rank-0-only checkpoints/logs, a SLURM launch line. Falls back to CPU processes when there are fewer GPUs. |
 | `14_detr.py` | DETR as a composition: point detection (`point_detr_r18_fpn` + `point_detection_task`) and box detection (`detection_task` with `criterion="detr_criterion"`), the decoder's query type (vanilla / Conditional / DAB) swapped by name, and external queries placed at known positions. |
+| `15_dino_multicrop.py` | DINO on a CNN and a ViT, and iBOT's masked-patch loss on the ViT: multi-crop as groups of (pipeline, count), and maskers, teacher targets and backbones swapped by name; weight-decay schedule and collapse metrics. |
 
 See [`../docs/tutorials.md`](../docs/tutorials.md) for scenario walkthroughs built on
 these scripts, [`../docs/getting-started.md`](../docs/getting-started.md) for a

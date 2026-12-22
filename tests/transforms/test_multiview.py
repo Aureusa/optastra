@@ -3,7 +3,7 @@ import torch
 from torch.utils.data import Dataset
 
 from optastra import Algorithm, Sample, Transform, build_dataloader
-from optastra.transforms import Compose, MultiViewTransform
+from optastra.transforms import Compose, MultiViewTransform, ViewGroup
 
 
 class _AddConstant(Transform):
@@ -89,3 +89,32 @@ def test_multiview_samples_collate_into_algorithm_batches():
     assert len(batch["views"]) == 2
     torch.testing.assert_close(batch["views"][0], dataset.images[:4])
     torch.testing.assert_close(batch["views"][1], dataset.images[:4] + 100.0)
+
+
+def test_view_groups_expand_in_order():
+    out = MultiViewTransform([ViewGroup(_AddConstant(1.0), 2), _AddConstant(5.0), ViewGroup(_AddConstant(2.0), 3)])(_sample())
+    assert [v.flatten()[0].item() for v in out.views] == [1.0, 1.0, 5.0, 2.0, 2.0, 2.0]
+    assert len(MultiViewTransform(ViewGroup(_AddConstant(1.0), 4))(_sample()).views) == 4
+
+
+def test_view_group_errors():
+    with pytest.raises(ValueError, match="count >= 1"):
+        ViewGroup(_AddConstant(1.0), 0)
+    with pytest.raises(ValueError, match="not both"):
+        MultiViewTransform(ViewGroup(_AddConstant(1.0), 2), n_views=2)
+    with pytest.raises(ValueError, match="Unknown keys"):
+        Transform.create("multi_view", views=[{"transforms": "to_float", "n": 2}])
+
+
+def test_registered_multi_crop_from_plain_config():
+    """Multi-crop as YAML would give it; the crop of each group is an ordinary transform."""
+    transform = Transform.create("multi_view", views=[
+        {"transforms": [{"name": "random_resized_crop", "overrides": {"size": 16, "scale": [0.5, 1.0]}}], "count": 2},
+        {"transforms": {"name": "random_crop", "overrides": {"size": 8}}, "count": 5},
+    ])
+    out = transform(Sample(image=torch.rand(4, 24, 24)))
+    assert [tuple(v.shape) for v in out.views] == [(4, 16, 16)] * 2 + [(4, 8, 8)] * 5
+    assert not torch.equal(out.views[2], out.views[3])   # independent draws
+
+    single = Transform.create("multi_view", views=[{"transforms": "to_float", "count": 3}])
+    assert len(single(Sample(image=torch.rand(1, 4, 4))).views) == 3   # the n_views=2 default does not apply

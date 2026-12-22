@@ -19,6 +19,9 @@ class Backbone(nn.Module, Factory["Backbone"], ABC):
     """A backbone only produces features -- it knows nothing about tasks."""
 
     out_spec: FeatureSpec  # type: ignore
+    # True if forward() also takes `patch_mask` and `mask_token` (see ViT.forward),
+    # which masked-image objectives need.
+    supports_patch_mask: bool = False
     _registry = FamilyRegistry("backbone")
 
     @classmethod

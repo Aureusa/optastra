@@ -1,2 +1,5 @@
+from . import functional, self_distillation
 from .functional import *
-from .functional import __all__
+from .self_distillation import *
+
+__all__ = functional.__all__ + self_distillation.__all__
