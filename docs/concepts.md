@@ -151,7 +151,7 @@ separate:
   ```python
   self.backbone = cfg.backbone.resolve(Backbone)
   ```
-- **Describing** (`print_experiment()` / `resolve_experiment()`) needs to recurse
+- **Describing** (`ref.resolve_config(Family)`) needs to recurse
   through arbitrarily nested `ComponentRef`s -- e.g. dumping a
   `detection_task` also expands its `criterion`'s `roi_matcher`,
   `roi_sampler`, and so on, several families deep -- without every
@@ -191,25 +191,34 @@ config_to_plain(model.component_ref)
 # {"name": "sequential", "overrides": {"backbone": {"name": "resnet18", "overrides": {"in_channels": 5}}, ...}}
 ```
 
-## ExperimentConfig
+## fit: a complete run
 
-`ExperimentConfig` (`optastra/core/experiment.py`) ties an
-`Architecture`, `Task`, `Optimizer`, and optional `Scheduler` together
-and round-trips through YAML (`to_yaml` / `from_yaml`). The YAML stores
-each `ComponentRef` -- including refs nested inside another ref's
-overrides -- as `{name, overrides}` (the deltas you typed, via
-`config_to_plain` / `config_from_plain`), so loading it back gives an
-equal `ExperimentConfig`; use `print_experiment()` to see the fully
-expanded effective config. Config values must be plain data (strings,
-numbers, lists, dicts) -- e.g. `ResNetConfig.block` is `"basic"` or
-`"bottleneck"`, not a class.
-`build_experiment_from_config` resolves every `ComponentRef` and
-constructs the real objects.
+`fit` (`optastra/training/fit.py`) builds the optimizer and scheduler, wires a
+`Trainer` with the usual hooks, and trains:
 
-Not in `ExperimentConfig` yet (planned): the dataset and transforms,
-trainer settings (`precision`, `grad_accum_steps`, eval period), hooks,
-SSL algorithms, and seeding -- `seed`, `max_iter`, `batch_size` and
-`output_dir` are stored but not yet consumed by anything.
+```python
+run = fit(model, task, train_loader, val_loader, output_dir="runs/a", epochs=20,
+          optimizer={"name": "adamw", "lr": 1e-3, "lr_multipliers": {"backbone": 0.1}},
+          scheduler="warmup_cosine", patience=5, precision="bf16")
+run.evaluate(test_loader)            # with the best weights
+model, task = load_run("runs/a")     # later, from the directory alone
+```
+
+- It evaluates and saves once per epoch unless told otherwise. All periods are
+  in optimizer steps; `epochs` and `max_iter` are the two ways to set the length.
+- **Running the same script again continues the run.** `run.yaml` records the
+  model, task, optimizer and scheduler as the refs they were built from. If one
+  of them changed, `fit` raises and lists the differences, instead of continuing
+  the old run under a new name. `resume="force"` continues anyway.
+- Seed, data settings or the command line can be added to the record with
+  `config={...}`. The data itself is not recorded.
+- `optimizer` and `scheduler` can be ready-made objects, and the model any
+  `nn.Module`. Such parts are recorded by class only, so `load_run` cannot
+  rebuild them.
+- Self-supervised algorithms work the same way: `fit(algo.build_model(), algo, loader, ...)`.
+
+`fit` has no logic of its own beyond this. What it does not cover is a hook
+(`hooks=[...]`) or a `Trainer` you wire yourself.
 
 ## Trainer and hooks
 
@@ -219,8 +228,7 @@ SSL algorithms, and seeding -- `seed`, `max_iter`, `batch_size` and
 model- or task-specific logic. Behavior is added entirely through
 `Hook` subclasses (`optastra/training/hooks/`) with lifecycle methods
 (`before_epoch`, `before_step`, `after_step`, `before_eval`, ...);
-`default_hooks(...)` returns a sensible starting set (checkpointing,
-logging, resume). Hooks run in `Hook.priority` order (lower first), not
+`fit` registers the usual ones. Hooks run in `Hook.priority` order (lower first), not
 registration order.
 
 ### Runtime policy lives in the Trainer, not the Task

@@ -7,6 +7,7 @@ DDP gradient averaging, sharded data, Evaluator.sync, rank-0-only hooks.
 Every expectation is compared against an ordinary single-process run.
 """
 import datetime
+import copy
 import json
 import os
 import socket
@@ -22,6 +23,8 @@ from optastra.data import ShardedSampler
 from optastra.nn.features import HeadOutput
 from optastra.tasks import ClassificationTask
 from optastra.tasks.base import MeanMetricEvaluator
+from optastra import fit, seed_everything, steps_per_epoch
+from optastra.transforms import rng
 from optastra.training.hooks import CheckpointHook, Hook, JSONWriterHook, ResumeHook
 
 WORLD_SIZE = 2
@@ -237,6 +240,44 @@ def test_ddp_side_effects_happen_once_and_resume_is_exact(tmp_path):
         result = torch.load(tmp_path / f"resume_rank{rank}.pt")
         for key, value in result["reference"].items():
             assert torch.equal(result["resumed"][key], value), (rank, key)
+
+
+# --- fit: the processes agree on what to do -------------------------------------------
+
+def _fit(out_dir: str, lr: float = 0.05, **options):
+    seed_everything(0)
+    task = Task.create("regression_task")
+    load = lambda n, seed: build_dataloader(_RegressionData(n, seed), task=task, batch_size=PER_RANK_BATCH, shuffle=seed == 0)
+    return fit(_Linear(), task, load(NUM_TRAIN, 0), load(5, 1), output_dir=out_dir, optimizer={"name": "sgd", "lr": lr},
+               device="cpu", **options)
+
+
+def _fit_worker(rank: int, out_dir: str) -> None:
+    run_dir = os.path.join(out_dir, "run")
+    _fit(run_dir, epochs=1)
+    resumed = _fit(run_dir, epochs=2)
+    with pytest.raises(FileExistsError, match="0.05 -> 0.5"):       # on every rank, not only on the one that looked
+        _fit(run_dir, lr=0.5, epochs=2)
+    straight = _fit(os.path.join(out_dir, "straight"), epochs=2)
+    torch.save({
+        "resumed": resumed.model.state_dict(), "straight": copy.deepcopy(straight.model.state_dict()), "best": straight.best,
+        "start": resumed.trainer.state.start_iter, "steps": steps_per_epoch(range(10 + rank)),
+        "augmentation": rng.rand(), "test": straight.evaluate(_load_all()),
+    }, os.path.join(out_dir, f"fit_rank{rank}.pt"))
+
+
+def _load_all():
+    return build_dataloader(_RegressionData(5, 1), task=Task.create("regression_task"), batch_size=PER_RANK_BATCH)
+
+
+def test_fit_on_two_processes(tmp_path):
+    _launch(_fit_worker, tmp_path)
+    a, b = (torch.load(tmp_path / f"fit_rank{r}.pt") for r in range(WORLD_SIZE))
+    for key, value in a["straight"].items():
+        assert all(torch.equal(value, other[key]) for other in (a["resumed"], b["resumed"], b["straight"])), key
+    assert a["start"] == b["start"] > 0 and a["best"] == b["best"] == pytest.approx(a["test"]["total_loss"])
+    assert a["steps"] == b["steps"] == 10                   # rank 0's length, on both
+    assert a["augmentation"] != b["augmentation"]           # same seed, different random transforms
 
 
 # --- DINO: teacher targets are balanced over the global batch -----------------------

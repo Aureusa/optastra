@@ -365,7 +365,7 @@ class Trainer:
         return data_iter
 
     @torch.no_grad()
-    def evaluate(self, dataloader: Iterable[Mapping[str, Any]], prefix: str = "val") -> dict[str, float]:
+    def evaluate(self, dataloader: Iterable[Mapping[str, Any]], prefix: str = "val", *, run_hooks: bool = True) -> dict[str, float]:
         """One full pass over `dataloader` with stage="val".
 
         Per-batch scalars go to the storage's "eval_iter" axis (reset every
@@ -381,9 +381,13 @@ class Trainer:
         Evaluator's `sync()` combines the shards before `summarize()`, so all
         processes get the same, exact dataset-level results.
 
+        `run_hooks=False` is for a test set: hooks (best checkpoint, early stopping,
+        logging) take every evaluation they see for a validation during training.
+
         Returns the un-prefixed results (e.g. {"accuracy": ..., "total_loss": ...}).
         """
         state, storage = self.state, self.storage
+        run = self._run_hooks if run_hooks else (lambda event: None)
         build_evaluator = getattr(state.task, "build_evaluator", None)
         evaluator = build_evaluator() if build_evaluator is not None else MeanMetricEvaluator()
         if self.distributed and not hasattr(evaluator, "sync"):
@@ -398,7 +402,7 @@ class Trainer:
         storage.max_eval_iter = _num_batches(dataloader) or 0
         state.eval_results = {}
         evaluator.reset()
-        self._run_hooks("before_eval")
+        run("before_eval")
 
         try:
             num_batches = 0
@@ -407,7 +411,7 @@ class Trainer:
                 step_start = time.perf_counter()
                 storage.eval_iter = eval_it
                 storage.put_scalar("eval_data_time", step_start - fetch_start, axis="eval_iter")
-                self._run_hooks("before_eval_step")
+                run("before_eval_step")
 
                 batch = self._move_to_device(batch, state.device)
                 with self._autocast():
@@ -420,7 +424,7 @@ class Trainer:
                 storage.put_scalars(axis="eval_iter", **{f"{prefix}_step_{k}": float(v) for k, v in output.metrics.items()})
                 storage.put_scalar("eval_time", time.perf_counter() - step_start, axis="eval_iter")
 
-                self._run_hooks("after_eval_step")
+                run("after_eval_step")
                 num_batches += 1
                 fetch_start = time.perf_counter()
 
@@ -436,7 +440,7 @@ class Trainer:
             storage.put_scalars(axis="iter", **state.eval_results)
             return results
         finally:
-            self._run_hooks("after_eval")
+            run("after_eval")
             state.last_output = train_output
             for module, training in was_training.items():
                 module.training = training

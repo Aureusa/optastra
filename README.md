@@ -44,7 +44,9 @@ Most of this README describes the design and its goals. Implemented today:
 - **Transforms:** geometric ops move boxes and masks with the image;
   photometric ops handle any channel count and float / high-dynamic-range
   data (e.g. multi-band survey images); randomness is seedable.
-- **Training:** a hook-driven `Trainer` with fp32 / bf16 / fp16 precision,
+- **Training:** `fit(model, task, train_loader, val_loader, ...)` for a complete
+  run -- schedule, evaluation, checkpoints, early stopping, resuming, and a
+  `run.yaml` from which `load_run` rebuilds the model; underneath, a hook-driven `Trainer` with fp32 / bf16 / fp16 precision,
   gradient accumulation and clipping, sample-weighted evaluation, and
   resumable checkpoints; multi-GPU data-parallel training (DDP) by launching
   the same script with `torchrun --nproc_per_node=N`.
@@ -52,8 +54,7 @@ Most of this README describes the design and its goals. Implemented today:
 Items marked *(planned)* below are not implemented yet -- e.g. Swin,
 segmentation tasks, MAE / DINOv2 / CLIP, and a standalone
 Loss family (`optastra/losses/` is an empty placeholder). Also not
-implemented yet: data / trainer / hook settings in `ExperimentConfig`, and
-multi-node training beyond what `torchrun` provides out of the box (untested).
+implemented yet: multi-node training beyond what `torchrun` provides out of the box (untested).
 
 ## Motivation
 
@@ -272,7 +273,7 @@ follows):
 ```text
 optastra/
 
-    core/                   registry, factory, ComponentRef, ExperimentConfig
+    core/                   registry, factory, ComponentRef
     nn/
         features.py         FeatureSpec / FeatureMaps / HeadOutput
         layers/             shared primitives (LayerNorm2d, StochasticDepth)

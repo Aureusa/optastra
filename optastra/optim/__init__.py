@@ -6,4 +6,5 @@ from .param_groups import *
 from .scheduler_base import *
 from .schedules import *
 from .sgd import *
+from .warmup_constant import *
 from .warmup_cosine import *

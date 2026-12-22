@@ -1,144 +1,86 @@
-"""Advanced: wire together every training-time piece -- Backbone/Neck/Head,
-Task, Optimizer, Scheduler, DataLoader, Trainer, and hooks -- the same way
-a real training script does, just toy-sized so it runs on CPU in a few
-seconds with synthetic data instead of a real dataset.
+"""A complete training run: data, augmentation, model, task, and `fit` -- which
+adds the optimizer, LR schedule, evaluation, best / periodic checkpoints,
+early stopping, logs and resuming. Toy-sized, with synthetic data, so it runs
+on a CPU in a few seconds; a real script has the same shape.
+
+`fit` only puts existing parts together. To wire a `Trainer` and hooks
+yourself, see examples 11 (custom hooks, resuming) and 13 (multi-GPU).
 
 Run with:
     python examples/05_full_training_pipeline.py
 """
+import os
 import shutil
 import tempfile
 
 import torch
-from torch.utils.data import Dataset
 
 from optastra import (
-    Optimizer,
-    Scheduler,
-    Trainer,
-    Task,
-    Transform,
-    Sample,
-    build_dataloader,
-    build_sequential_model,
+    ArrayDataset, Task, build_dataloader, build_sequential_model, count_parameters, fit, load_run, seed_everything,
 )
-from optastra.transforms import Compose
-from optastra.training.hooks import (
-    BestCheckpointHook,
-    BestMetricTracker,
-    default_hooks,
-    EvalHook,
-    SchedulerHook,
-    EarlyStoppingHook,
-)
-from optastra.training.logging_config import setup_logging
 
-NUM_CLASSES = 5
-IMAGE_SIZE = 32
-NUM_TRAIN = 256
-NUM_VAL = 64
-BATCH_SIZE = 16
-EPOCHS = 3
-LOG_EVERY = 5
+NUM_CLASSES = 3
+CLASS_COLOURS = 0.9 + 0.1 * torch.eye(3)
 
 
-class ToyImageDataset(Dataset):
-    """Stands in for a real dataset (e.g. DECaLSDataset) -- random images
-    and labels, but the same `Sample` + `transform` contract every real
-    Optastra dataset follows."""
-
-    def __init__(self, num_samples: int, transform: Transform, seed: int):
-        generator = torch.Generator().manual_seed(seed)
-        self.images = torch.randint(
-            0, 256, (num_samples, 3, IMAGE_SIZE, IMAGE_SIZE), dtype=torch.uint8, generator=generator
-        )
-        self.labels = torch.randint(0, NUM_CLASSES, (num_samples,), generator=generator)
-        self.transform = transform
-
-    def __len__(self) -> int:
-        return len(self.labels)
-
-    def __getitem__(self, idx: int) -> Sample:
-        sample = Sample(image=self.images[idx].clone(), target={"labels": self.labels[idx].clone()})
-        return self.transform(sample)
+def toy_images(num_samples: int, seed: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """uint8 noise images whose dominant colour is the class."""
+    g = torch.Generator().manual_seed(seed)
+    labels = torch.randint(0, NUM_CLASSES, (num_samples,), generator=g)
+    images = torch.randint(0, 256, (num_samples, 3, 32, 32), generator=g) * CLASS_COLOURS[labels][:, :, None, None]
+    return images.to(torch.uint8), labels
 
 
 def main() -> None:
-    output_dir = tempfile.mkdtemp(prefix="optastra_toy_pipeline_")
-    setup_logging(output_dir, filename="log.log")
-    torch.manual_seed(42)
+    output_dir = tempfile.mkdtemp(prefix="optastra_run_")
+    seed_everything(42)
 
-    # MODEL -- Backbone -> Neck -> Head, same composition as example 01.
-    model = build_sequential_model(
-        backbone="resnet18",
-        necks=["global_avg_pool"],
-        head=("vanilla_classification_head", {"num_classes": NUM_CLASSES}),
-    )
-
-    # TASK -- owns losses/metrics/target formatting, Trainer never sees them.
+    # TASK -- owns the loss, the metrics, and how batches are collated.
     task = Task.create("classification_task")
 
-    # OPTIMIZER
-    optimizer = Optimizer.create("adamw", model, lr=1e-3)
+    # DATA -- `ArrayDataset` is for arrays in memory. Any Dataset that returns a `Sample` works.
+    def loader(num_samples: int, seed: int, transform: list, shuffle: bool = False):
+        images, labels = toy_images(num_samples, seed)
+        return build_dataloader(ArrayDataset(images, {"labels": labels}, transform), task=task, batch_size=16, shuffle=shuffle)
 
-    # TRAINER -- orchestrates model + task + optimizer + hooks, and owns the
-    # runtime policy: precision ("fp32" | "bf16" | "fp16"), gradient
-    # accumulation and clipping. One iteration == one optimizer step.
-    trainer = Trainer(
-        model=model,
-        task=task,
-        optimizer=optimizer,
-        device="cpu",
-        precision="fp32",       # "bf16" autocasts on CPU too; "fp16" adds a GradScaler
-        grad_accum_steps=1,     # >1: each iteration consumes N batches (effective batch N x BATCH_SIZE)
-        clip_grad_norm=1.0,     # logged to storage as "grad_norm"
-    )
+    train_loader = loader(256, 0, ["to_float", "random_hflip", {"name": "random_rotation", "degrees": (-20.0, 20.0)}], shuffle=True)
+    val_loader = loader(64, 1, ["to_float"])
+    test_loader = loader(64, 2, ["to_float"])
 
-    # DATA -- augment at train time only, same to_float-first convention
-    # every real pipeline follows.
-    train_transform = Compose([
-        Transform.create("to_float"),
-        Transform.create("rand_augment", num_ops=2, magnitude=5),
-    ])
-    val_transform = Compose([
-        Transform.create("to_float"),
-    ])
-    train_dataset = ToyImageDataset(NUM_TRAIN, train_transform, seed=0)
-    val_dataset = ToyImageDataset(NUM_VAL, val_transform, seed=1)
+    # MODEL -- backbone -> neck -> head, each a name or {"name": ..., option: value}.
+    model = build_sequential_model("resnet18", "global_avg_pool", {"name": "vanilla_classification_head", "num_classes": NUM_CLASSES})
+    print(f"{type(model).__name__} with {count_parameters(model):,} parameters")
 
-    train_loader = build_dataloader(train_dataset, task=task, batch_size=BATCH_SIZE, shuffle=True)
-    val_loader = build_dataloader(val_dataset, task=task, batch_size=BATCH_SIZE, shuffle=False)
-
-    max_iter = EPOCHS * (len(train_dataset) // BATCH_SIZE)
-    eval_period = max_iter // EPOCHS  # once per epoch
-
-    # SCHEDULER -- stepped by a hook, Trainer/Task never know it exists.
-    # total_steps is required: the cosine must end where training ends.
-    scheduler = Scheduler.create("warmup_cosine", optimizer=optimizer, warmup_steps=5, total_steps=max_iter)
-
-    # HOOKS -- behavior is added entirely through hooks, not by editing Trainer.
-    # One shared tracker: best-model checkpointing and early stopping agree on
-    # what "best" means, regardless of hook order.
-    best_loss = BestMetricTracker("val_total_loss", mode="min")
-    hooks = default_hooks(
-        log_every=LOG_EVERY,
+    settings = dict(
         output_dir=output_dir,
-        checkpoint_every=eval_period,
-    ) + [
-        SchedulerHook(scheduler),
-        # trainer.evaluate() writes val_accuracy / val_total_loss (sample-weighted,
-        # via the task's Evaluator) to storage and to logs/metrics.jsonl.
-        EvalHook(eval_period, eval_fn=lambda: trainer.evaluate(val_loader)),
-        BestCheckpointHook(output_dir, tracker=best_loss),
-        EarlyStoppingHook(tracker=best_loss, patience=3),
-    ]
-    trainer.register_hooks(hooks)
+        epochs=3,
+        optimizer={"name": "adamw", "lr": 1e-3, "lr_multipliers": {"backbone": 0.5}},
+        scheduler={"name": "warmup_cosine", "warmup_steps": 5},     # ends when the run ends
+        patience=3,                 # evaluations (one per epoch by default) without improvement
+        log_every=10,
+        # Options of the Trainer: how a step is executed.
+        device="cpu",
+        precision="fp32",           # or "bf16" / "fp16"
+        clip_grad_norm=1.0,
+    )
+    run = fit(model, task, train_loader, val_loader, **settings)
+    print(f"best validation loss: {run.best:.4f}")
+    print(f"test, with the best weights: { {k: round(v, 4) for k, v in run.evaluate(test_loader).items()} }")
+    print(f"in the output directory: {sorted(os.listdir(output_dir))}")
 
-    print(f"Training {type(model).__name__} for {max_iter} iterations ({EPOCHS} epochs)...")
-    trainer.train(train_loader, max_iter=max_iter)
-    final = {k: round(v, 4) for k, v in trainer.state.eval_results.items()}
-    print(f"Done. Final eval: {final}. Logs/checkpoints written to {output_dir}")
+    # Running the script again continues an interrupted run. This one is finished, so nothing is trained ...
+    again = fit(model, task, train_loader, val_loader, **settings)
+    print(f"second call: started at step {again.trainer.state.start_iter} of {again.trainer.state.max_iter}")
 
+    # ... and changed settings do not silently continue the old run.
+    try:
+        fit(model, task, train_loader, val_loader, **{**settings, "optimizer": {"name": "adamw", "lr": 1e-5}})
+    except FileExistsError as error:
+        print(f"refused: {error}")
+
+    # Later, in another script: the trained model from the directory alone.
+    trained, _ = load_run(output_dir)
+    print(f"load_run: {type(trained).__name__} built from {trained.component_ref.overrides['backbone'].name}")
     shutil.rmtree(output_dir, ignore_errors=True)
 
 

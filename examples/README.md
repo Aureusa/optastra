@@ -15,7 +15,7 @@ Then run any example directly:
 ```bash
 python examples/01_quickstart_classification.py
 python examples/02_custom_transform.py
-python examples/03_experiment_config_yaml.py
+python examples/03_components_to_yaml.py
 python examples/04_list_and_describe_components.py
 python examples/05_full_training_pipeline.py
 python examples/06_ssl_pretrain_then_finetune.py
@@ -34,9 +34,9 @@ torchrun --nproc_per_node=2 examples/13_multi_gpu_ddp.py   # same script, 2 proc
 | --- | --- |
 | `01_quickstart_classification.py` | `Backbone -> Neck -> Head` composition via `build_sequential_model`, one train step. |
 | `02_custom_transform.py` | Registering a brand-new `Transform` (the same pattern used by every family). |
-| `03_experiment_config_yaml.py` | `ExperimentConfig` YAML round-trip and building a full model/task/optimizer graph from config. |
+| `03_components_to_yaml.py` | One notation for components, options on top of a preset, and `component_ref`: writing a model to YAML and building it again. |
 | `04_list_and_describe_components.py` | Discoverability: listing registered families/components and printing a default config. |
-| `05_full_training_pipeline.py` | End-to-end: model + `Task` + `Optimizer` + `Scheduler` + augmentations + `Trainer` + hooks (checkpointing, logging, LR scheduling, periodic eval, early stopping) wired together on a toy dataset -- the same shape as a real training script. |
+| `05_full_training_pipeline.py` | A complete run with `fit`: data and augmentation, model, optimizer, LR schedule, evaluation, checkpoints, early stopping, resuming, and `load_run` to get the trained model back from its directory. Start here for a real training script. |
 | `06_ssl_pretrain_then_finetune.py` | Self-supervised transfer: BYOL built from config (`Algorithm.create("byol", backbone=...)`), `MultiViewTransform` data, `export_backbone`, then fine-tuning a classifier from `weights=`. |
 | `07_object_detection.py` | Faster R-CNN on variable-size synthetic images: box-aware augmentation, padded ragged batches with `image_sizes`, training, evaluation, and decoded detections (`stage="predict"`). |
 | `08_astronomy_multiband.py` | 5-band, background-subtracted, high-dynamic-range cutouts: dtype-aware `to_float`, a custom per-band `asinh_stretch` transform, rotation/flip/blur/RandAugment on float data without clipping, `in_channels=5`. |

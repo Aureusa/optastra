@@ -159,6 +159,13 @@ class Checkpointer:
         target = getattr(model, "_orig_mod", model)   # torch.compile wrapper -> real module
         target.load_state_dict({k.replace(cls._COMPILE_PREFIX, ""): v for k, v in state_dict.items()})
 
+    @classmethod
+    def load_weights(cls, model: nn.Module, path: str | os.PathLike) -> None:
+        """Only the model's weights, from a training checkpoint or a plain state_dict file."""
+        checkpoint = torch.load(path, map_location="cpu")
+        is_checkpoint = isinstance(checkpoint.get("model"), dict)
+        cls.load_model_state_dict(model, checkpoint["model"] if is_checkpoint else checkpoint)
+
     @staticmethod
     def _rng_state() -> dict[str, Any]:
         rng = {"python": random.getstate(), "torch": torch.get_rng_state()}

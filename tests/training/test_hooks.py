@@ -369,14 +369,12 @@ def test_checkpoint_round_trips_rng_state(tmp_path):
     assert resumed[1] == expected[1]
 
 
-def test_default_hooks_order_is_decided_by_priority(tmp_path):
-    from optastra.training.hooks import default_hooks
-
-    hooks = default_hooks(output_dir=str(tmp_path), best_metric="val_total_loss")
-    assert isinstance(hooks[-1], ResumeHook)   # appended, not inserted
+def test_hook_order_is_decided_by_priority(tmp_path):
+    checkpointer = Checkpointer(str(tmp_path))
+    hooks = [CheckpointHook(checkpointer), JSONWriterHook(str(tmp_path)), BestCheckpointHook(checkpointer), ResumeHook(checkpointer)]
     model = nn.Linear(2, 2)
     trainer = Trainer(model, _NoOpTask(), torch.optim.SGD(model.parameters(), lr=0.1), hooks=hooks, device="cpu")
-    assert isinstance(trainer.hooks[0], ResumeHook)   # ...but still runs first
+    assert isinstance(trainer.hooks[0], ResumeHook)   # last in the list, but runs first
     assert [type(h) for h in trainer.hooks[-2:]] == [CheckpointHook, BestCheckpointHook]  # priority 100
 
 

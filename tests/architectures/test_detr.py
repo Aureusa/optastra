@@ -1,7 +1,8 @@
 import pytest
 import torch
+import yaml
 
-from optastra import ComponentRef, ExperimentConfig
+from optastra import ComponentRef, config_from_plain, config_to_plain
 from optastra.architectures import DETR, Architecture
 from optastra.data.collate import ragged
 from optastra.data.sample import Sample
@@ -262,9 +263,9 @@ def test_point_detr_overfits_one_batch():
 
 # --- config -------------------------------------------------------------------------------------------
 
-def test_experiment_config_yaml_round_trip_for_detr(tmp_path):
-    cfg = ExperimentConfig(
-        architecture=ComponentRef("point_detr_r18_fpn", {
+def test_yaml_round_trip_for_detr():
+    refs = {
+        "architecture": ComponentRef("point_detr_r18_fpn", {
             "backbone": ComponentRef("resnet18", {"layers": [1, 1, 1, 1]}),
             "neck": ComponentRef("fpn", {"in_features": ["C3", "C4"], "out_channels": 32}),
             "encoder": ComponentRef("detr_encoder", {"in_features": ["P3", "P4"], "num_layers": 1, "num_heads": 4,
@@ -274,26 +275,22 @@ def test_experiment_config_yaml_round_trip_for_detr(tmp_path):
             "head": ComponentRef("keypoint_head", {"predict_uncertainty": True}),
             "d_model": 64,
         }),
-        task=ComponentRef("point_detection_task", {
+        "task": ComponentRef("point_detection_task", {
             "criterion": ComponentRef("point_set_criterion", {
                 "loc_loss": "laplace_nll", "loc_scale": 2.0,
                 "matcher": ComponentRef("hungarian_matcher", {"point_scale": 3.0}),
             }),
         }),
-        optimizer=ComponentRef("adamw", {"lr": 1e-4}),
-        seed=1,
-    )
-    path = tmp_path / "detr.yaml"
-    cfg.to_yaml(str(path))
-    loaded = ExperimentConfig.from_yaml(str(path))
-    assert loaded == cfg
-    arch = loaded.architecture.overrides
-    assert isinstance(arch["decoder"], ComponentRef) and arch["decoder"].name == "dab_detr_decoder"
-    matcher = loaded.task.overrides["criterion"].overrides["matcher"]
+    }
+    loaded = config_from_plain(yaml.safe_load(yaml.safe_dump(config_to_plain(refs))))
+    assert loaded == refs
+    decoder = loaded["architecture"].overrides["decoder"]
+    assert isinstance(decoder, ComponentRef) and decoder.name == "dab_detr_decoder"
+    matcher = loaded["task"].overrides["criterion"].overrides["matcher"]
     assert isinstance(matcher, ComponentRef) and matcher.overrides == {"point_scale": 3.0}
 
     # and it builds what it describes
-    model = Architecture.create(loaded.architecture.name, **arch)
+    model = Architecture.create(loaded["architecture"])
     assert model.decoder.cfg.query_type == "dab" and model.head.cfg.predict_uncertainty
-    task = Task.create(loaded.task.name, **loaded.task.overrides)
+    task = Task.create(loaded["task"])
     assert task.criterion.cfg.loc_loss == "laplace_nll" and task.criterion.matcher.cfg.point_scale == 3.0

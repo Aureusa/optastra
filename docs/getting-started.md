@@ -47,7 +47,7 @@ from optastra import build_sequential_model, Optimizer
 model = build_sequential_model(
     backbone="resnet18",
     necks=["global_avg_pool"],
-    head=("vanilla_classification_head", {"num_classes": 10}),
+    head={"name": "vanilla_classification_head", "num_classes": 10},
 )
 optimizer = Optimizer.create("adamw", model, lr=1e-3)
 
@@ -71,18 +71,33 @@ Run it yourself:
 python examples/01_quickstart_classification.py
 ```
 
-## Train for real: Task + Trainer
+## Train for real: Task + fit
 
-A `Task` owns losses, metrics, and how a batch is split into inputs and
-targets; the `Trainer` only ever calls `task.run_step(...)` and never
-contains model-specific logic. The Trainer owns runtime policy instead:
-`precision` (`"fp32"` default, `"bf16"`, `"fp16"`), `grad_accum_steps`
-and `clip_grad_norm`. See
-[`examples/05_full_training_pipeline.py`](../examples/05_full_training_pipeline.py)
-for a full training loop wiring `Trainer`, hooks (`default_hooks`,
-`EvalHook`, `SchedulerHook`, ...), and a `DataLoader` built with
-`build_dataloader`, and [Concepts](concepts.md#trainer-and-hooks) for how
-evaluation results reach storage and `metrics.jsonl`.
+A `Task` owns the losses, the metrics, and how a batch is split into inputs
+and targets. `fit` does the rest: optimizer, schedule, evaluation,
+checkpoints, early stopping, logs, and resuming when the script is run again.
+
+```python
+from optastra import ArrayDataset, Task, build_dataloader, fit
+
+task = Task.create("classification_task")
+train = ArrayDataset(images, {"labels": labels}, transform=["to_float", "random_hflip"])
+val = ArrayDataset(val_images, {"labels": val_labels}, transform=["to_float"])
+
+run = fit(
+    model, task,
+    build_dataloader(train, task=task, batch_size=64, shuffle=True),
+    build_dataloader(val, task=task, batch_size=64),
+    output_dir="runs/first", epochs=20, patience=5,
+    optimizer={"name": "adamw", "lr": 1e-3}, scheduler="warmup_cosine",
+    device="cuda", precision="bf16",
+)
+```
+
+`ArrayDataset` is for arrays in memory; any `Dataset` that returns a `Sample`
+works. [`examples/05_full_training_pipeline.py`](../examples/05_full_training_pipeline.py)
+is a complete script. `fit` puts a `Trainer` and hooks together; see
+[Concepts](concepts.md#trainer-and-hooks) for what those do and how to add your own.
 
 ## Next steps
 

@@ -15,8 +15,9 @@ def seed_everything(seed: int) -> None:
     on every process: the model then starts equal everywhere, and
     `build_dataloader` still gives each process its own augmentations."""
     from ..transforms.rng import seed_transforms   # transforms import core
+    from .distributed import get_rank
 
     random.seed(seed)
     np.random.seed(seed % 2**32)
     torch.manual_seed(seed)
-    seed_transforms(seed)
+    seed_transforms((seed + get_rank()) % 2**63)

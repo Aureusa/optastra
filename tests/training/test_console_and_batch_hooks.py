@@ -10,7 +10,7 @@ from optastra.tasks import Task
 from optastra.training import Checkpointer
 from optastra.training.hooks import (
     BatchTransformHook, BestMetricTracker, CommonMetricPrinterHook, ConsoleLoggerHook, EarlyStoppingHook, Hook,
-    JSONWriterHook, SchedulerHook, VisualizerHook, default_hooks,
+    CheckpointHook, CommonMetricPrinterHook, JSONWriterHook, ResumeHook, SchedulerHook, VisualizerHook,
 )
 from optastra.training.state import TrainerState
 from optastra.training.storage import EventStorage
@@ -135,7 +135,7 @@ def test_console_logger_respects_its_period_and_prints_eval_batches(log):
 
 
 def test_period_zero_turns_periodic_hooks_off(tmp_path, log):
-    hooks = default_hooks(log_every=0, checkpoint_every=0, output_dir=str(tmp_path), resume=False)
+    hooks = [CheckpointHook(str(tmp_path), save_every=0), CommonMetricPrinterHook(log_every=0), JSONWriterHook(str(tmp_path), log_every=0)]
     trainer = _trainer([*hooks, ConsoleLoggerHook(log_every=0)])
     trainer.train([_batch()], max_iter=3)
     trainer.evaluate([_batch()])
@@ -143,14 +143,7 @@ def test_period_zero_turns_periodic_hooks_off(tmp_path, log):
     assert len(log) == 1 and "Final eval metrics" in log[0]
 
 
-# ---- default hooks / scheduler / writer --------------------------------------
-
-def test_default_hooks_options(tmp_path):
-    names = lambda **kw: [type(h).__name__ for h in default_hooks(output_dir=str(tmp_path), **kw)]
-    base = ["CheckpointHook", "CommonMetricPrinterHook", "JSONWriterHook"]
-    assert names(resume=False) == base
-    assert names(best_metric="val_accuracy", best_mode="max") == [*base, "BestCheckpointHook", "ResumeHook"]
-
+# ---- resume / scheduler / writer --------------------------------------
 
 def test_resume_from_a_named_checkpoint(tmp_path):
     state = _state()
@@ -158,8 +151,7 @@ def test_resume_from_a_named_checkpoint(tmp_path):
     for it, name in ((5, checkpointer.periodic_name(5)), (3, "mine.pt")):
         state.iter = it
         checkpointer.save(state, name)
-    [resume] = [h for h in default_hooks(output_dir=str(tmp_path), checkpoint_name="mine.pt") if type(h).__name__ == "ResumeHook"]
-    resume.before_train(state)
+    ResumeHook(checkpointer, checkpoint_name="mine.pt").before_train(state)
     assert state.iter == 3 and state.start_iter == 4
 
 

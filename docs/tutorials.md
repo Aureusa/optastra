@@ -189,7 +189,7 @@ COCO mAP evaluator is planned.
 
 ## 5. Compare backbones and keep configs in YAML
 
-*Scripts: `12_compare_backbones.py`, `03_experiment_config_yaml.py`*
+*Scripts: `12_compare_backbones.py`, `03_components_to_yaml.py`*
 
 Because models are compositions, a comparison study is a loop over
 backbone references, with everything else held fixed:
@@ -201,10 +201,9 @@ for backbone in ["resnet18", "efficientnet_b0", "convnext_tiny", ("vit_tiny", {"
 ```
 
 `global_avg_pool` works for CNNs and ViTs alike, because ViTs also expose
-their patch tokens as a spatial feature map. `ExperimentConfig` records the
-architecture, task, optimizer and scheduler of a run and round-trips them
-through YAML, so a study can be described in files instead of code. Data,
-trainer and hook settings are not part of `ExperimentConfig` yet (planned).
+their patch tokens as a spatial feature map. Trained with `fit`, each
+run's `run.yaml` records the model, task, optimizer and scheduler, so runs can be
+compared and rebuilt (`load_run`) without the script.
 
 ## 6. Add your own backbone
 

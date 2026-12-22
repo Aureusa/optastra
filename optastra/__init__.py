@@ -22,15 +22,10 @@ from .core.factory import (
     list_all_registered_families,
     get_component_parameters,
 )
-from .core.component_ref import ComponentRef, component_field
-from .core.experiment import ExperimentConfig
-from .core.build import (
-    build_experiment_from_config,
-    build_sequential_model,
-    SequentialModel,
-)
+from .core.component_ref import ComponentRef, component_field, config_from_plain, config_to_plain
+from .core.build import build_sequential_model, SequentialModel
 from .core.seed import seed_everything
-from .core.describe import resolve_experiment, print_experiment, count_parameters
+from .core.describe import count_parameters
 
 from .backbones import Backbone
 from .necks import Neck
@@ -44,8 +39,8 @@ from .proposal_generators import ProposalGenerator
 from .region_extractors import RegionExtractor
 from .optim import Optimizer, Scheduler
 from .transforms import Transform, BatchTransform
-from .training import Trainer
-from .data import Sample, build_dataloader
+from .training import Trainer, Run, fit, load_run, steps_per_epoch
+from .data import ArrayDataset, Sample, build_dataloader
 from .data.collate import CollateFn
 from .core import distributed
 from .core.distributed import init_distributed, is_main_process
@@ -59,13 +54,11 @@ __all__ = [
     "get_component_parameters",
     "ComponentRef",
     "component_field",
-    "ExperimentConfig",
-    "build_experiment_from_config",
+    "config_to_plain",
+    "config_from_plain",
     "build_sequential_model",
     "SequentialModel",
     "seed_everything",
-    "resolve_experiment",
-    "print_experiment",
     "count_parameters",
     "Backbone",
     "Neck",
@@ -82,6 +75,11 @@ __all__ = [
     "Transform",
     "BatchTransform",
     "Trainer",
+    "fit",
+    "Run",
+    "load_run",
+    "steps_per_epoch",
+    "ArrayDataset",
     "Sample",
     "build_dataloader",
     "CollateFn",

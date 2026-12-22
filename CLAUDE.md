@@ -13,7 +13,7 @@ This file holds what you need before editing. Further reading:
 - `docs/concepts.md`: the abstractions in depth, including DDP, evaluation and checkpoints
 - `docs/extending.md`: copy-paste recipes per component type
 - `CONTRIBUTING.md`: conventions and test expectations
-- `examples/README.md`: index of runnable CPU scripts; `05` is a full training pipeline, `14` is DETR
+- `examples/README.md`: index of runnable CPU scripts; `05` is a full training run with `fit`, `14` is DETR
 
 ## Commands
 
@@ -211,8 +211,10 @@ contain autocast, device or DDP code. Compute precision-sensitive losses in `.fl
 - `state.model` is always the plain module, never the DDP or compiled wrapper.
 - Metrics go through `EventStorage`. Axis `iter` holds training scalars and `val_*` summaries; axis
   `eval_iter` holds per-batch eval scalars and is cleared at each evaluation.
-- `default_hooks()` covers checkpoints, printing, JSON logs and resume (**on by default**: it picks up
-  the latest checkpoint in `output_dir`). Add `SchedulerHook`, `EvalHook` and early stopping yourself.
+- `fit()` (`training/fit.py`) is the user-facing entry: it wires a Trainer with the standard hooks, writes `run.yaml`
+  and resumes, and `load_run()` rebuilds the model and task. Keep it to wiring: new behaviour belongs in a hook or the
+  Trainer. It is resumed only if model, task, optimizer and scheduler match `run.yaml`.
+- `Trainer.evaluate(run_hooks=False)` is for test sets: hooks take every evaluation they see for a validation.
 - Share one `BestMetricTracker` between `BestCheckpointHook` and `EarlyStoppingHook`. Their
   `metric=` / `mode=` arguments are slated for removal (`training/hooks/TODO.md`).
 - The Trainer calls `task.after_optimizer_step(state)` before the `after_step` hooks (BYOL target, DINO teacher), and
@@ -238,9 +240,8 @@ Current behaviour of the code. If you fix one, remove it from this list.
 - Set `num_classes` on the architecture, not in a nested head ref: the nested form raises `TypeError`. DETR's `d_model` likewise belongs on the architecture.
 - For DETR, switch both parts of the task: `Task.create("detection_task", criterion="detr_criterion",
   postprocessor="detr_postprocessor")`. The postprocessor otherwise stays the R-CNN one.
-- `warmup_cosine` requires `total_steps`. `ExperimentConfig` does not fill it in from `max_iter`.
-- `ExperimentConfig` covers only architecture, task, optimizer and scheduler. Its `seed`, `max_iter`,
-  `batch_size` and `output_dir` are stored but nothing reads them.
+- `warmup_cosine` requires `total_steps`. `fit` fills it in; `Scheduler.create` does not.
+- `roi_align` takes `stage` or `stages`. The `*_fpn` presets set `stages`, so to use one level pass `stages=()` as well.
 - DINO's durations (`teacher_temp_warmup_steps`, `freeze_prototypes_steps`) are in steps and default to
   ImageNet-sized epochs. In a short run the defaults keep the prototypes frozen throughout.
 

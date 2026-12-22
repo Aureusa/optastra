@@ -3,7 +3,6 @@ from .batch_transform import BatchTransformHook
 from .best_metric import BestMetricTracker
 from .checkpoint import CheckpointHook, BestCheckpointHook
 from .common_metrics_printer import CommonMetricPrinterHook
-from .defaults import default_hooks
 from .early_stopping import EarlyStoppingHook
 from .ema import EMAHook
 from .eval import EvalHook
@@ -22,7 +21,6 @@ __all__ = [
     "CheckpointHook",
     "BestCheckpointHook",
     "CommonMetricPrinterHook",
-    "default_hooks",
     "EarlyStoppingHook",
     "EMAHook",
     "EvalHook",

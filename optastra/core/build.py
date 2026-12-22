@@ -1,18 +1,7 @@
 from __future__ import annotations
 from ..architectures.base import Architecture
 from ..architectures.sequential import SequentialModel
-from ..tasks import Task
-from ..optim import Optimizer, Scheduler
-from .experiment import ExperimentConfig
 from .component_ref import ComponentRef
-
-
-def build_experiment_from_config(cfg: ExperimentConfig) -> dict:
-    model = Architecture.create(cfg.architecture.name, **cfg.architecture.overrides)
-    task = Task.create(cfg.task.name, **cfg.task.overrides)
-    optimizer = Optimizer.create(cfg.optimizer.name, model, **cfg.optimizer.overrides)
-    scheduler = Scheduler.create(cfg.scheduler.name, optimizer, **cfg.scheduler.overrides) if cfg.scheduler else None
-    return {"model": model, "task": task, "optimizer": optimizer, "scheduler": scheduler}
 
 
 def build_sequential_model(

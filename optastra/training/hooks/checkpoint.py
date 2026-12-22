@@ -50,7 +50,7 @@ class BestCheckpointHook(Hook):
     model for; pass the same `tracker` as EarlyStoppingHook to have both
     agree on what "best" means.
     """
-    main_process_only = True  # writes files / prints: rank 0 only in multi-process runs
+    # Runs on every process, so that all of them know the best value; only rank 0 writes the file.
     priority = 100  # after EarlyStoppingHook etc. have updated for this eval
 
     def __init__(

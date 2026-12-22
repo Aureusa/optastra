@@ -9,7 +9,7 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.core.component_ref
 ::: optastra.core.describe
 ::: optastra.core.distributed
-::: optastra.core.experiment
+::: optastra.core.seed
 ::: optastra.core.factory
 ::: optastra.core.registry
 
@@ -76,6 +76,7 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.architectures.fast_rcnn
 ::: optastra.architectures.faster_rcnn
 ::: optastra.architectures.masked_rcnn
+::: optastra.architectures.sequential
 
 ## Detection components
 
@@ -103,11 +104,13 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.optim.sgd
 ::: optastra.optim.param_groups
 ::: optastra.optim.scheduler_base
+::: optastra.optim.warmup_constant
 ::: optastra.optim.warmup_cosine
 
 ## Data
 
 ::: optastra.data.sample
+::: optastra.data.array
 ::: optastra.data.collate
 ::: optastra.data.loader
 ::: optastra.data.sampler
@@ -115,12 +118,12 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 
 ## Training
 
+::: optastra.training.fit
 ::: optastra.training.hooks
 ::: optastra.training.hooks.base
 ::: optastra.training.hooks.batch_transform
 ::: optastra.training.hooks.checkpoint
 ::: optastra.training.hooks.common_metrics_printer
-::: optastra.training.hooks.defaults
 ::: optastra.training.hooks.early_stopping
 ::: optastra.training.hooks.ema
 ::: optastra.training.hooks.eval
