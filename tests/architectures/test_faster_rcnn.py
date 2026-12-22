@@ -12,7 +12,7 @@ def test_faster_rcnn_forward_returns_head_output_and_rpn_maps():
         "faster_rcnn_r18_fpn",
         num_classes=6,
         proposal_generator=ComponentRef("rpn", {"anchor_scales": (0.5,), "aspect_ratios": [0.5, 1.0, 2.0]}),
-        region_extractor=ComponentRef("roi_align", {"stage": "P2", "output_size": 7}),
+        region_extractor=ComponentRef("roi_align", {"stage": "P2", "stages": (), "output_size": 7}),
         roi_box_head=ComponentRef("roi_box_head", {"fc_hidden_features": 64})
     )
 
@@ -41,7 +41,7 @@ def test_faster_rcnn_generates_proposals_when_rois_are_not_given():
     model = Architecture.create(
         "faster_rcnn_r18_fpn",
         num_classes=3,
-        region_extractor=ComponentRef("roi_align", {"stage": "P2", "output_size": 7}),
+        region_extractor=ComponentRef("roi_align", {"stage": "P2", "stages": (), "output_size": 7}),
     )
 
     images = torch.randn(2, 3, 128, 128)

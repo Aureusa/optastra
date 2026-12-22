@@ -59,7 +59,7 @@ def test_vgg_max_channels_caps_stage_width():
 
 
 def test_vgg_create_with_unknown_override_raises_type_error():
-    with pytest.raises(TypeError, match="unexpected keyword argument"):
+    with pytest.raises(TypeError, match="has no option 'not_a_real_field'"):
         Backbone.create("vgg11", not_a_real_field=123)
 
 

@@ -1,34 +1,59 @@
 from __future__ import annotations
-from dataclasses import dataclass, field, fields as dc_fields, is_dataclass, replace
-from typing import Any
+from dataclasses import dataclass, field, fields as dc_fields, is_dataclass
+from typing import TYPE_CHECKING, Any
 
-from .factory import Factory
+if TYPE_CHECKING:
+    from .factory import Factory
 
 
 def coerce_to_ref(value: Any) -> Any:
-    """Accepts the friendly forms and normalizes to ComponentRef.
-    None passes through (valid for optional fields)."""
-    # Already a ComponentRef, or optional None
+    """
+    Normalise every way of naming a component to a ComponentRef:
+
+        "fpn"
+        {"name": "fpn", "out_channels": 128}                  # the usual form, in Python and in YAML
+        {"name": "fpn", "overrides": {"out_channels": 128}}   # what config_to_plain writes
+        ("fpn", {"out_channels": 128})                        # or a list, as YAML and JSON have no tuples
+        {"out_channels": 128}                                 # the preset's own component, with this changed
+
+    None passes through (valid for optional fields).
+    """
     if value is None or isinstance(value, ComponentRef):
         return value
-
-    # No overrides, just a name string
     if isinstance(value, str):
-        return ComponentRef(value)  # "fpn" -> ComponentRef("fpn")
+        return ComponentRef(value)
+    if isinstance(value, (tuple, list)) and len(value) == 2 and isinstance(value[0], str) and isinstance(value[1], dict):
+        return ComponentRef(value[0], dict(value[1]))
+    if isinstance(value, dict) and isinstance(value.get("name", ""), str):
+        options = {k: v for k, v in value.items() if k not in ("name", "overrides")}
+        overrides = value.get("overrides") or {}
+        if twice := sorted(options.keys() & overrides.keys()):
+            raise TypeError(f"{value!r} gives {', '.join(map(repr, twice))} twice: directly and in 'overrides'.")
+        return ComponentRef(value.get("name", ""), {**overrides, **options})
 
-    # (name, overrides) tuple 
-    if isinstance(value, tuple) and len(value) == 2:
-        name, overrides = value
-        return ComponentRef(name, dict(overrides))  # ("resnet50", {"stem_channels": 32})
-
-    # {"name": ..., "overrides": ...} dict
-    if isinstance(value, dict):
-        return ComponentRef(value["name"], dict(value.get("overrides", {})))  # {"name": resnet50, "overrides": {"stem_channels": 32}}
-    
     raise TypeError(
-        f"Cannot interpret {value!r} as a ComponentRef. Use a name string, "
-        f"a (name, overrides) tuple, a {{'name':..., 'overrides':...}} dict, or ComponentRef(...) directly."
+        f"Cannot interpret {value!r} as a component. Use its name, or {{'name': ..., option: value}} "
+        f"for a component with options."
     )
+
+
+def merge_ref(base: ComponentRef | None, value: Any) -> ComponentRef | None:
+    """
+    What a component field holds after `value` is given for a preset's `base`:
+    the same component (or no name at all) keeps the preset's other options,
+    at every depth; a different one starts from its own defaults.
+    """
+    new = coerce_to_ref(value)
+    if new is None:
+        return None
+    if base is None or new.name not in ("", base.name):
+        if not new.name:
+            raise TypeError(f"{value!r} needs a 'name': there is no preset component whose options it could change.")
+        return new
+    overrides = dict(base.overrides)
+    for key, option in new.overrides.items():
+        overrides[key] = merge_ref(overrides[key], option) if isinstance(overrides.get(key), ComponentRef) else option
+    return ComponentRef(base.name, overrides)
 
 
 def component_field(
@@ -84,16 +109,21 @@ class ComponentRef:
     overrides: dict[str, Any] = field(default_factory=dict)
 
     def resolve(self, factory: type[Factory], **extras) -> Any:
+        """Build the component. `extras` are what the enclosing component passes on."""
+        if clash := sorted(extras.keys() & self.overrides.keys()):
+            raise TypeError(
+                f"{', '.join(map(repr, clash))} of {self.name!r} is set by the component that contains it, itself: "
+                f"give the option to that component instead."
+            )
         return factory.create(self.name, **self.overrides, **extras)
 
     def resolve_config(self, factory: type[Factory] | None) -> dict[str, Any]:
+        """Every option with its value, defaults included, as plain data for display."""
         if factory is None or not self.name:
             return {"name": self.name, **_serialize_config(self.overrides)}
-        default = factory.get_default_config(self.name)
-        if default is None:
-            return {"name": self.name, **_serialize_config(self.overrides)}
-        merged = replace(default, **self.overrides)   # same op Factory.create already uses
-        return {"name": self.name, **_serialize_config(merged)}
+        extra = {k: v for k, v in self.overrides.items() if k in factory._extra_options}
+        ref, cfg = factory._configure(self.name, {k: v for k, v in self.overrides.items() if k not in extra})
+        return {"name": ref.name, **_serialize_config(cfg if cfg is not None else {}), **_serialize_config(extra)}
 
 
 def _serialize_config(value: Any) -> Any:

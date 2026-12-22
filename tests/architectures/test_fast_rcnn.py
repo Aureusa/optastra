@@ -14,7 +14,7 @@ def test_fast_rcnn_forward_requires_rois_and_returns_box_outputs():
         "fast_rcnn_r18_fpn",
         num_classes=5,
         roi_box_head=ComponentRef("roi_box_head", {"fc_hidden_features": 64}),
-        region_extractor=ComponentRef("roi_align", {"stage": "P2", "output_size": 7}),
+        region_extractor=ComponentRef("roi_align", {"stage": "P2", "stages": (), "output_size": 7}),
     )
 
     images = torch.randn(2, 3, 128, 128)

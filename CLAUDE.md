@@ -106,12 +106,17 @@ Neck.create("fpn", backbone.out_spec, out_channels=128)   # SpecFactory: entrypo
 ```
 
 - `create` deep-copies the registered default config and applies overrides with `dataclasses.replace`. An
-  unknown field raises `TypeError`.
+  unknown field raises `TypeError` with a suggestion.
 - Importing the module is what registers a component. `import optastra` loads every built-in family.
 - `ComponentRef(name, overrides)` is how one config names another component. Declare the field with
   `component_field(Family, default_name=...)` on a dataclass inheriting `ComponentRefConfigMixin`, then
-  build it with `cfg.backbone.resolve(Backbone)` or `cfg.neck.resolve(Neck, in_spec=spec)`. The mixin
-  accepts the shorthands `"fpn"`, `("fpn", {...})` and `{"name": ..., "overrides": {...}}`.
+  build it with `cfg.backbone.resolve(Backbone)` or `cfg.neck.resolve(Neck, in_spec=spec)`. A component
+  is written as `"fpn"` or `{"name": "fpn", "out_channels": 128}` everywhere (`create`, config fields, YAML);
+  `("fpn", {...})` and `{"name": ..., "overrides": {...}}` also work. So no config may have a field `name` or `overrides`.
+- Options for a preset's part are merged with the preset's (`merge_ref`); `{"out_channels": 128}` without a name keeps
+  the preset's component. Naming another component starts from its own defaults.
+- `create` records `component_ref` (name + given options) on the result, not on optimizers and schedulers.
+  `config_to_plain` / `config_from_plain` convert it to and from YAML-safe data.
 - A config that overrides `__post_init__` must call `super().__post_init__()` to keep the shorthands.
 
 | Family (registry name) | Directory | Kind | `create` returns |
@@ -120,7 +125,7 @@ Neck.create("fpn", backbone.out_spec, out_channels=128)   # SpecFactory: entrypo
 | `Neck` | `necks/` | SpecFactory | module, `FeatureMaps` -> `FeatureMaps` |
 | `Decoder` | `decoders/` | SpecFactory | module, features + optional `QuerySet` -> token set |
 | `Head` | `heads/` | SpecFactory | module, `FeatureMaps` -> `HeadOutput` |
-| `Architecture` | `architectures/` | Factory | full model: R-CNN family, DETR family |
+| `Architecture` | `architectures/` | Factory | full model: `sequential` (backbone, necks, head), R-CNN family, DETR family |
 | `ProposalGenerator`, `RegionExtractor` | `proposal_generators/`, `region_extractors/` | SpecFactory | RPN; ROIAlign |
 | `DetectionCriterion` (`criterion`), `Matcher`, `Sampler`, `Postprocessor` | `detection/` | Factory | parts used by the detection tasks |
 | `Task` | `tasks/` | Factory | plain object, not an `nn.Module` |
@@ -230,15 +235,9 @@ Current behaviour of the code. If you fix one, remove it from this list.
 **Configuration**
 - `num_classes` must be set on both the architecture and the task. The defaults differ:
   `fast_rcnn_*` presets use 5, `detection_task` uses 80. A mismatch raises in the criterion.
-- Set `num_classes` on the architecture, not in a nested head ref: the nested form raises `TypeError`
-  (multiple values). DETR's `d_model` likewise belongs on the architecture.
+- Set `num_classes` on the architecture, not in a nested head ref: the nested form raises `TypeError`. DETR's `d_model` likewise belongs on the architecture.
 - For DETR, switch both parts of the task: `Task.create("detection_task", criterion="detr_criterion",
   postprocessor="detr_postprocessor")`. The postprocessor otherwise stays the R-CNN one.
-- `RCNNCriterionConfig` matcher and sampler fields need real `ComponentRef(...)` objects. Strings fail,
-  because that config does not use `component_field` / `ComponentRefConfigMixin`. For the same reason
-  `print_experiment` does not expand them.
-- `weights` in a backbone ref builds correctly, but `print_experiment` / `resolve_experiment` raise
-  `TypeError` on it, since it is not a config field.
 - `warmup_cosine` requires `total_steps`. `ExperimentConfig` does not fill it in from `max_iter`.
 - `ExperimentConfig` covers only architecture, task, optimizer and scheduler. Its `seed`, `max_iter`,
   `batch_size` and `output_dir` are stored but nothing reads them.

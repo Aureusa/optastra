@@ -3,6 +3,7 @@ from __future__ import annotations
 import torch.optim as optim
 import torch.optim.lr_scheduler as lr_scheduler
 
+from ..core.component_ref import ComponentRef
 from ..core.factory import Factory
 from ..core.registry import FamilyRegistry
 
@@ -17,10 +18,7 @@ class Scheduler(Factory["Scheduler"]):
     _registry = FamilyRegistry("scheduler")
 
     @classmethod
-    def create(cls, name: str, optimizer: optim.Optimizer, **overrides) -> lr_scheduler.LRScheduler:
-        cls._check_registered(name)
-
-        entrypoint = cls._registry.get_entrypoint(name)
-        cfg = cls._build_cfg(name, overrides)
-        return entrypoint(optimizer, cfg)
+    def create(cls, name: str | dict | ComponentRef, optimizer: optim.Optimizer, **overrides) -> lr_scheduler.LRScheduler:
+        ref, cfg = cls._configure(name, overrides)
+        return cls._registry.get_entrypoint(ref.name)(optimizer, cfg)
     

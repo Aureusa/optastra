@@ -40,7 +40,7 @@ def test_resnet_create_with_overrides_applies_config():
 
 
 def test_resnet_create_with_unknown_override_raises_type_error():
-    with pytest.raises(TypeError, match="unexpected keyword argument"):
+    with pytest.raises(TypeError, match="has no option 'not_a_real_field'"):
         Backbone.create("resnet18", not_a_real_field=123)
 
 

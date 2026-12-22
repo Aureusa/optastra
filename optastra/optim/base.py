@@ -5,6 +5,7 @@ import torch.nn as nn
 import torch.optim as optim
 
 from .param_groups import build_param_groups, ParamGroupConfig
+from ..core.component_ref import ComponentRef
 from ..core.factory import Factory
 from ..core.registry import FamilyRegistry
 
@@ -27,21 +28,21 @@ class Optimizer(Factory["Optimizer"]):
     and wins over it."""
 
     _registry = FamilyRegistry("optimizer")
+    _extra_options = ("lr_multipliers",)
 
     @classmethod
     def create(
         cls,
-        name: str,
+        name: str | dict | ComponentRef,
         model: nn.Module,
         *,
         param_groups: ParamGroupConfig | None = None,
         lr_multipliers: dict[str, float] | None = None,
         **overrides,
     ) -> optim.Optimizer:
-        cls._check_registered(name)
-
-        entrypoint = cls._registry.get_entrypoint(name)
-        cfg = cls._build_cfg(name, overrides)
+        ref = cls._to_ref(name, overrides)
+        lr_multipliers = lr_multipliers if lr_multipliers is not None else ref.overrides.pop("lr_multipliers", None)
+        ref, cfg = cls._configure(ref, {})
 
         param_groups = param_groups or ParamGroupConfig()
         if lr_multipliers is not None:
@@ -49,4 +50,4 @@ class Optimizer(Factory["Optimizer"]):
         groups = build_param_groups(
             model, param_groups, base_lr=cfg.lr, base_weight_decay=getattr(cfg, "weight_decay", 0.0),
         )
-        return entrypoint(groups, cfg)
+        return cls._registry.get_entrypoint(ref.name)(groups, cfg)

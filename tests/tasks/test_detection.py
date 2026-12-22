@@ -14,7 +14,7 @@ def test_detection_task_computes_roi_and_rpn_losses_with_faster_rcnn():
         "faster_rcnn_r18_fpn",
         num_classes=3,
         proposal_generator=ComponentRef("rpn"),
-        region_extractor=ComponentRef("roi_align", {"stage": "P2", "output_size": 7}),
+        region_extractor=ComponentRef("roi_align", {"stage": "P2", "stages": (), "output_size": 7}),
         roi_box_head=ComponentRef("roi_box_head", {"fc_hidden_features": 64}),
     )
     task = Task.create(

@@ -65,7 +65,8 @@ class ROIAlign(RegionExtractor):
         super().__init__()
         in_spec.require("channels", "strides")
         if cfg.stage and cfg.stages:
-            raise ValueError("Set either 'stage' (single-level) or 'stages' (multi-level), not both.")
+            raise ValueError("Set either 'stage' (single-level) or 'stages' (multi-level), not both. "
+                             "To use one level in a model whose preset has several, also pass stages=().")
 
         stages = tuple(cfg.stages) or (cfg.stage or sorted(in_spec.channels.keys())[0],)
         for stage in stages:

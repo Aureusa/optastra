@@ -45,5 +45,5 @@ def test_neck_create_requires_in_spec_with_channels_and_strides():
         Neck.create("fpn", FeatureSpec(channels={"C2": 256}))
 
 def test_neck_create_with_unknown_override_raises_type_error():
-    with pytest.raises(TypeError, match="unexpected keyword argument"):
+    with pytest.raises(TypeError, match="has no option 'not_a_real_field'"):
         Neck.create("fpn", _fpn_in_spec(), not_a_real_field=123)

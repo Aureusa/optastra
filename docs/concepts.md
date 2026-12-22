@@ -164,12 +164,32 @@ separate:
   the resulting YAML is the complete, reproducible, effective config --
   not just the deltas you typed.
 
-Friendly shorthands (`"resnet50"`, `("resnet50", {"stem_channels": 32})`,
-`{"name": "resnet50", "overrides": {...}}`) are coerced to a real
-`ComponentRef` by `coerce_to_ref()` -- used automatically for dataclass
-fields via `ComponentRefConfigMixin.__post_init__`, and called explicitly
-wherever a plain function needs the same ergonomics (e.g.
-`build_sequential_model`).
+**One notation.** Wherever a component is named -- `create()`, a config
+field, `build_sequential_model`, `Compose`, a YAML file -- it is written the
+same way:
+
+```python
+"fpn"                                    # the registered defaults
+{"name": "fpn", "out_channels": 128}     # with options
+{"out_channels": 128}                    # keep the preset's component, change one option
+```
+
+`("fpn", {...})` and `{"name": "fpn", "overrides": {...}}` mean the same.
+Options land on top of the preset: `Architecture.create("faster_rcnn_r18_fpn",
+region_extractor={"output_size": 14})` keeps the preset's `stages`. Naming a
+*different* component starts from that component's own defaults. A misspelled
+name or option raises and suggests the closest match.
+
+**A component knows what it was built from.** `create` records a
+`component_ref` on the result: the name and the options you gave.
+`config_to_plain` turns it into JSON/YAML-safe data, and
+`Family.create(config_from_plain(data))` builds an equal component again:
+
+```python
+model = build_sequential_model({"name": "resnet18", "in_channels": 5}, "global_avg_pool", "vanilla_regression_head")
+config_to_plain(model.component_ref)
+# {"name": "sequential", "overrides": {"backbone": {"name": "resnet18", "overrides": {"in_channels": 5}}, ...}}
+```
 
 ## ExperimentConfig
 

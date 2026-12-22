@@ -47,7 +47,7 @@ trainer = Trainer(model, task, Optimizer.create("adamw", model, lr=1e-3), device
 trainer.train(build_dataloader(train_set, task=task, batch_size=64, shuffle=True), max_iter=10_000)
 ```
 
-- Every piece is created by name, and `("name", {...overrides})` changes
+- Every piece is created by name, and `{"name": ..., option: value}` changes
   any field of its config. `Backbone.describe("resnet18")` lists the fields.
 - `build_dataloader` picks the collate function the Task declares, so
   classification stacks tensors, detection pads images, and SSL collates

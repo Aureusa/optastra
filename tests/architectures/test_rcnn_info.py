@@ -36,7 +36,7 @@ def test_missing_proposals_are_reported():
 
 
 def test_fast_rcnn_without_a_neck_pools_from_the_backbone():
-    model = Architecture.create("fast_rcnn_r18_fpn", neck=None, region_extractor=("roi_align", {"stage": "C5"})).eval()
+    model = Architecture.create("fast_rcnn_r18_fpn", neck=None, region_extractor=("roi_align", {"stage": "C5", "stages": ()})).eval()
     out = model(torch.randn(1, 3, 64, 64), rois=torch.tensor([[0.0, 0, 0, 32, 32]]))
     assert out.logits.shape == (1, 6) and out.values.shape == (1, 4)
 

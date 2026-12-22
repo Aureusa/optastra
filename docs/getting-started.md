@@ -61,9 +61,8 @@ optimizer.step()
 ```
 
 Every argument that names a component (`backbone="resnet18"`, an entry
-in `necks=[...]`, `head=(...)`) accepts a plain string, a
-`(name, overrides)` tuple, a `{"name": ..., "overrides": ...}` dict, or a
-`ComponentRef` directly -- see [Concepts](concepts.md#componentref) for
+in `necks=[...]`, `head=...`) is a name, or
+`{"name": ..., option: value}` to change its options -- see [Concepts](concepts.md#componentref) for
 why.
 
 Run it yourself:

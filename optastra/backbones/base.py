@@ -6,6 +6,7 @@ from typing import Any, Mapping
 import torch
 import torch.nn as nn
 
+from ..core.component_ref import ComponentRef
 from ..core.factory import Factory
 from ..core.registry import FamilyRegistry
 from ..nn.features import FeatureMaps, FeatureSpec
@@ -23,11 +24,12 @@ class Backbone(nn.Module, Factory["Backbone"], ABC):
     # which masked-image objectives need.
     supports_patch_mask: bool = False
     _registry = FamilyRegistry("backbone")
+    _extra_options = ("weights", "weights_prefix")
 
     @classmethod
     def create(
             cls,
-            name: str,
+            name: str | dict | ComponentRef,
             *,
             weights: str | os.PathLike | Mapping[str, Any] | None = None,
             weights_prefix: str | None = None,
@@ -44,9 +46,13 @@ class Backbone(nn.Module, Factory["Backbone"], ABC):
             loading is strict. See `optastra.backbones.weights`.
         :param weights_prefix: set the key prefix explicitly instead.
         """
-        backbone = super().create(name, **overrides)
-        if weights is not None:
-            load_backbone_weights(backbone, weights, prefix=weights_prefix)
+        ref = cls._to_ref(name, overrides)
+        given = {"weights": weights, "weights_prefix": weights_prefix}
+        given = {k: v if v is not None else ref.overrides.pop(k, None) for k, v in given.items()}
+        backbone = super().create(ref)
+        if given["weights"] is not None:
+            load_backbone_weights(backbone, given["weights"], prefix=given["weights_prefix"])
+            backbone.component_ref.overrides.update({k: v for k, v in given.items() if v is not None})
         return backbone
 
     @classmethod

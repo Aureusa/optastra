@@ -13,7 +13,7 @@ def test_masked_rcnn_forward_returns_boxes_and_masks():
         roi_box_head=ComponentRef("roi_box_head", {"fc_hidden_features": 64}),
         mask_head=ComponentRef("mask_rcnn_head", {"conv_dims": (32, 32), "upsample_dim": 16}),
         proposal_generator=ComponentRef("rpn", {"num_anchors": 3}),
-        region_extractor=ComponentRef("roi_align", {"stage": "P2", "output_size": 7}),
+        region_extractor=ComponentRef("roi_align", {"stage": "P2", "stages": (), "output_size": 7}),
     )
 
     images = torch.randn(2, 3, 128, 128)

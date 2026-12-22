@@ -1,14 +1,33 @@
 from __future__ import annotations
 import copy
+import difflib
 from dataclasses import replace, fields, asdict
 from typing import Any, ClassVar, Generic, TypeVar
 
+from .component_ref import ComponentRef, coerce_to_ref, merge_ref
 from .registry import FamilyRegistry
 
 T = TypeVar("T")
 
 
 FACTORIES: dict[str, type] = {}
+
+
+def _suggest(word: str, known) -> str:
+    match = difflib.get_close_matches(word, known, n=1)
+    return f" Did you mean {match[0]!r}?" if match else ""
+
+
+def _snapshot(value: Any) -> Any:
+    """Copies the containers, so later changes to the caller's list or dict do
+    not reach the result; the leaves (possibly a state_dict's tensors) are shared."""
+    if isinstance(value, ComponentRef):
+        return ComponentRef(value.name, _snapshot(value.overrides))
+    if type(value) in (list, tuple):
+        return type(value)(_snapshot(v) for v in value)
+    if type(value) is dict:
+        return {k: _snapshot(v) for k, v in value.items()}
+    return value
 
 
 class Factory(Generic[T]):
@@ -21,9 +40,15 @@ class Factory(Generic[T]):
     Components are normally registered with a default config dataclass and
     built as `entrypoint(cfg)`. A component registered without a config is
     "configless": it is built as `entrypoint()` and accepts no overrides.
+
+    `create` takes a name plus options, or anything `coerce_to_ref` understands.
+    What it built is recorded on the result as `component_ref`: the name and the
+    options that were given, which `create` turns into an equal component again.
     """
 
     _registry: ClassVar[FamilyRegistry]
+    # Options that `create` of this family handles itself, next to the config's fields.
+    _extra_options: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -39,8 +64,18 @@ class Factory(Generic[T]):
 
     @classmethod
     def _check_registered(cls, name: str) -> None:
+        if not name:
+            raise ValueError(f"The {cls._registry.family} needs a 'name'. {cls.__name__}.list_all() shows the choices.")
         if not cls._registry.is_registered(name):
-            raise ValueError(f"{cls._registry.family} '{name}' is not registered.")
+            hint = _suggest(name, cls.list_all()) or f" {cls.__name__}.list_all() shows the choices."
+            raise ValueError(f"{cls._registry.family} '{name}' is not registered.{hint}")
+
+    @classmethod
+    def _to_ref(cls, name: Any, overrides: dict) -> ComponentRef:
+        """`create`'s arguments as one ref, independent of the caller's objects."""
+        ref = coerce_to_ref(name) or ComponentRef("")
+        cls._check_registered(ref.name)
+        return _snapshot(ComponentRef(ref.name, {**ref.overrides, **overrides}))
 
     @classmethod
     def register(cls, fn=None, *, config: Any | None = None, name: str | None = None):
@@ -66,27 +101,49 @@ class Factory(Generic[T]):
         return decorator(fn) if fn is not None else decorator
 
     @classmethod
-    def _build_cfg(cls, name: str, overrides: dict) -> Any:
-        """Registry default + overrides, as a fresh deep copy: mutating a built
-        component's cfg (e.g. `model.cfg.layers.append(...)`) can never leak
-        back into the registered default."""
-        default_cfg = cls._registry.get_default_config(name)
-        if default_cfg is None:
-            if overrides:
+    def _configure(cls, name: Any, overrides: dict) -> tuple[ComponentRef, Any]:
+        """The ref to record, and the registry default with its options applied.
+
+        The config is a fresh deep copy: mutating a built component's cfg (e.g.
+        `model.cfg.layers.append(...)`) can never leak back into the default.
+        An option for a nested component is merged with the default's, see `merge_ref`."""
+        ref = cls._to_ref(name, overrides)
+        default = cls.get_default_config(ref.name)
+        if default is None:
+            if ref.overrides:
                 raise TypeError(
-                    f"{cls._registry.family} '{name}' has no config, so it takes no overrides "
-                    f"(got {sorted(overrides)})."
+                    f"{cls._registry.family} '{ref.name}' has no config, so it takes no overrides "
+                    f"(got {sorted(ref.overrides)})."
                 )
-            return None
-        return replace(copy.deepcopy(default_cfg), **overrides)
+            return ref, None
+        options = [f.name for f in fields(default)]
+        merged = {}
+        for key, value in ref.overrides.items():
+            if key not in options:
+                known = [*options, *cls._extra_options]
+                hint = _suggest(key, known) or f" Its options: {', '.join(known)}."
+                raise TypeError(f"{cls._registry.family} '{ref.name}' has no option '{key}'.{hint}")
+            preset = getattr(default, key)
+            if isinstance(preset, ComponentRef):
+                merged[key] = merge_ref(preset, value)
+                if value is not None:
+                    ref.overrides[key] = ComponentRef(merged[key].name, coerce_to_ref(value).overrides)
+            else:
+                merged[key] = _snapshot(value)
+        return ref, replace(default, **merged)
 
     @classmethod
-    def create(cls, name: str, **overrides) -> T:
-        cls._check_registered(name)
-        entrypoint = cls._registry.get_entrypoint(name)
-        cfg = cls._build_cfg(name, overrides)
-        instance = entrypoint(cfg) if cfg is not None else entrypoint()
-        return cls._post_create(instance)
+    def _finish(cls, instance: T, ref: ComponentRef) -> T:
+        instance = cls._post_create(instance)
+        if hasattr(instance, "__dict__"):
+            instance.component_ref = ref
+        return instance
+
+    @classmethod
+    def create(cls, name: str | dict | ComponentRef, **overrides) -> T:
+        ref, cfg = cls._configure(name, overrides)
+        entrypoint = cls._registry.get_entrypoint(ref.name)
+        return cls._finish(entrypoint(cfg) if cfg is not None else entrypoint(), ref)
 
     @classmethod
     def _post_create(cls, instance: T) -> T:
@@ -145,13 +202,11 @@ class SpecFactory(Factory[T]):
             raise TypeError(f"'in_spec' must be a FeatureSpec, got {type(in_spec)}.")
 
     @classmethod
-    def create(cls, name: str, in_spec, **overrides) -> T:
+    def create(cls, name: str | dict | ComponentRef, in_spec, **overrides) -> T:
         cls._validate_in_spec(in_spec)
-        cls._check_registered(name)
-        entrypoint = cls._registry.get_entrypoint(name)
-        cfg = cls._build_cfg(name, overrides)
-        instance = entrypoint(in_spec, cfg) if cfg is not None else entrypoint(in_spec)
-        return cls._post_create(instance)
+        ref, cfg = cls._configure(name, overrides)
+        entrypoint = cls._registry.get_entrypoint(ref.name)
+        return cls._finish(entrypoint(in_spec, cfg) if cfg is not None else entrypoint(in_spec), ref)
 
 
 def list_all_registered_components(module: str | None = None, filter: str | None = None, family: str | None = None) -> dict[str, list[str]]:
