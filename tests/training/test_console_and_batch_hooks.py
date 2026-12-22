@@ -167,9 +167,11 @@ def test_scheduler_hook_state_round_trip():
         return state, SchedulerHook(torch.optim.lr_scheduler.StepLR(state.optimizer, step_size=2, gamma=0.1))
     state, hook = make()
     for _ in range(3):
+        used = state.optimizer.param_groups[0]["lr"]
         state.optimizer.step()
         hook.after_step(state)
-    assert state.storage.latest()["lr"] == pytest.approx(0.01)
+        assert state.storage.latest()["lr"] == used
+    assert used == pytest.approx(0.01)
 
     resumed_state, resumed = make()
     resumed.load_state_dict(hook.state_dict())

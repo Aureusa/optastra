@@ -254,7 +254,8 @@ Current behaviour of the code. If you fix one, remove it from this list.
 
 **Training**
 - Checkpoints restore Python's and torch's global RNG, but not the separate `transforms.rng` generator or
-  the fp16 `GradScaler` state. Resumes that rely on either are not bit-exact.
+  the fp16 `GradScaler` state, and `persistent_workers=True` loaders shuffle differently after a resume. Such resumes
+  are not bit-exact.
 - `EMAHook` averages parameters only, not buffers such as BatchNorm statistics. `BYOLModel.update_target`
   does both.
 - `classification_task` accepts `reduction="none"`, but the Trainer cannot use it: it needs a scalar loss.

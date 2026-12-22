@@ -131,13 +131,14 @@ def test_early_stopping_and_a_metric_that_should_rise(tmp_path):
     assert again.trainer.state.start_iter == 3 and "ckpt_4.pt" not in _files(tmp_path)      # it had stopped, and stays so
 
 
-def test_hooks_see_the_new_learning_rate_and_reach_the_log(tmp_path):
+def test_hooks_and_the_log_see_the_learning_rate_the_step_used(tmp_path):
     class Extra(Hook):
         def after_step(self, state):
             state.storage.put_scalar("twice_lr", 2 * state.storage.latest()["lr"])
 
     _fit(tmp_path, max_iter=4, log_every=1, scheduler={"name": "warmup_constant", "warmup_steps": 2}, hooks=[Extra()])
-    assert [r["scalars"]["twice_lr"] for r in _records(tmp_path, "train")] == pytest.approx([0.0101, 0.02, 0.02, 0.02])
+    assert [r["scalars"]["twice_lr"] for r in _records(tmp_path, "train")] == pytest.approx([0.0002, 0.0101, 0.02, 0.02])
+    assert [r["lr"] for r in _records(tmp_path, "train")] == pytest.approx([0.0001, 0.00505, 0.01, 0.01])
 
 
 def test_a_loader_without_a_length_needs_explicit_periods(tmp_path):

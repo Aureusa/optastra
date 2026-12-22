@@ -14,12 +14,11 @@ class SchedulerHook(Hook):
         self.log_lr = log_lr
 
     def after_step(self, state: TrainerState) -> None:
-        self.scheduler.step()
         if self.log_lr:
-            # log the first group's LR -- representative even with multipliers,
-            # since every group moves on the same relative curve
-            lr = self.scheduler.get_last_lr()[0]
-            state.storage.put_scalar("lr", lr)
+            # The rate this step used, so read before the scheduler moves on. The first group's
+            # is representative even with multipliers: every group follows the same relative curve.
+            state.storage.put_scalar("lr", self.scheduler.get_last_lr()[0])
+        self.scheduler.step()
 
     def state_dict(self) -> dict:
         return {"scheduler": self.scheduler.state_dict()}
