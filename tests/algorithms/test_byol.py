@@ -153,3 +153,61 @@ def test_after_optimizer_step_rejects_a_non_byol_model():
 
     with pytest.raises(TypeError, match="expects a BYOLModel"):
         algo.after_optimizer_step(_State())
+
+
+# ---- monitoring metrics ------------------------------------------------------
+
+def _preds(o1, o2, t1, t2):
+    return {"online_z1": o1, "online_z2": o2, "target_z1": t1, "target_z2": t2}
+
+
+def test_metrics_of_perfectly_aligned_orthogonal_embeddings():
+    z = 3.0 * torch.eye(4)      # the scale must not matter
+    metrics = BYOLTask().compute_metrics(_preds(z, z, z, z), None)
+    assert metrics["byol_pos_cos"] == pytest.approx(1.0)
+    assert metrics["byol_neg_cos"] == pytest.approx(0.0)
+    # each dimension holds one 1 and three 0s: variance (1 - 1/4) / 3
+    assert metrics["online_std"] == pytest.approx(0.5) and metrics["target_std"] == pytest.approx(0.5)
+    assert metrics["online_eff_rank"] == pytest.approx(3.0, rel=1e-4)     # 4 points span 3 directions
+
+
+def test_metrics_of_collapsed_embeddings():
+    z = torch.ones(4, 8)
+    metrics = BYOLTask().compute_metrics(_preds(z, z, z, z), None)
+    assert metrics["byol_pos_cos"] == pytest.approx(1.0) and metrics["byol_neg_cos"] == pytest.approx(1.0)
+    assert metrics["online_std"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_positive_pairs_cross_the_views():
+    a, b = torch.eye(4), -torch.eye(4)
+    metrics = BYOLTask().compute_metrics(_preds(a, b, b, a), None)    # online_1 = target_2, online_2 = target_1
+    assert metrics["byol_pos_cos"] == pytest.approx(1.0)
+
+
+def test_metrics_do_not_lose_precision_under_autocast():
+    z = [torch.randn(16, 32, generator=torch.Generator().manual_seed(i)) for i in range(4)]
+    plain = BYOLTask().compute_metrics(_preds(*z), None)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        mixed = BYOLTask().compute_metrics(_preds(*z), None)
+    # CUDA has no bf16/fp16 eigvalsh, so a covariance in low precision would even raise there
+    assert mixed == pytest.approx(plain, rel=1e-6)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+def test_metrics_work_under_cuda_autocast(dtype):
+    z = [torch.randn(16, 32, device="cuda", dtype=dtype) for _ in range(4)]
+    with torch.autocast("cuda", dtype=dtype):
+        assert all(torch.isfinite(torch.tensor(v)) for v in BYOLTask().compute_metrics(_preds(*z), None).values())
+
+
+def test_a_last_batch_of_one_image_does_not_poison_the_evaluation():
+    algo, model = _byol()
+    loader = _loader(1) + [{"views": [torch.randn(1, 3, 32, 32) for _ in range(2)]}]
+    results = Trainer(model, algo, Optimizer.create("sgd", model), device="cpu").evaluate(loader)
+    assert all(torch.isfinite(torch.tensor(v)) for v in results.values()), results
+
+
+def test_model_output_is_checked():
+    with pytest.raises(ValueError, match="target_z2"):
+        BYOLTask().validate_predictions({"online_z1": 0, "online_z2": 0, "target_z1": 0})

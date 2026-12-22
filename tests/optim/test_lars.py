@@ -1,3 +1,4 @@
+import pytest
 import torch
 import torch.nn as nn
 
@@ -68,3 +69,17 @@ def test_sync_batchnorm_parameters_count_as_norm_parameters():
     opt = Optimizer.create("lars", model, weight_decay=1e-3)
     decayed = {id(p) for g in opt.param_groups if g["weight_decay"] > 0 for p in g["params"]}
     assert decayed == {id(model[0].weight)}
+
+
+def test_step_evaluates_the_closure_and_skips_parameters_without_gradient():
+    used, unused = torch.nn.Parameter(torch.tensor([2.0])), torch.nn.Parameter(torch.tensor([5.0]))
+    optimizer = LARS([used, unused], LARSConfig(lr=0.1, momentum=0.0, weight_decay=0.0))
+
+    def closure():
+        loss = used.pow(2).sum()
+        loss.backward()
+        return loss
+
+    assert optimizer.step(closure).item() == 4.0
+    assert used.item() == pytest.approx(2.0 - 0.1 * 4.0)     # no decay -> plain SGD
+    assert unused.item() == 5.0

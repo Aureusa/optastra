@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from optastra.data.sample import Sample
+from optastra.nn.blocks.geometry.boxes import flip_boxes
 from optastra.transforms import Transform, seed_transforms
 
 
@@ -220,3 +221,41 @@ def test_multiband_hdr_sample_survives_full_pipeline(seed):
             # and this pipeline chains several, hence the 2 px tolerance.
             mx1, my1, mx2, my2 = _mask_bbox(mask)
             assert mx1 >= box[0] - 2 and my1 >= box[1] - 2 and mx2 <= box[2] + 2 and my2 <= box[3] + 2
+
+
+@pytest.mark.parametrize("hw", [(16, 64), (64, 16), (5, 100)])
+def test_random_rotation_works_on_elongated_images(hw):
+    # The rotated corners of a long image reach further out than one mirrored copy of its short side.
+    image = torch.full((2, *hw), 0.7)
+    for degrees in (30.0, 90.0):
+        out = Transform.create("random_rotation", degrees=(degrees, degrees))(Sample(image=image.clone(), target={}))
+        assert out.image.shape == image.shape
+        assert torch.allclose(out.image, image, atol=1e-5)       # filled with content, no black corners
+
+
+def test_random_rotation_by_180_degrees_reverses_an_elongated_image():
+    image = torch.arange(2 * 9, dtype=torch.float32).reshape(1, 2, 9)
+    out = Transform.create("random_rotation", degrees=(180.0, 180.0), interpolation="nearest")(Sample(image=image, target={}))
+    assert torch.equal(out.image, image.flip(-1, -2))
+
+
+def test_random_crop_rejects_images_smaller_than_the_crop():
+    with pytest.raises(ValueError, match="smaller than crop size"):
+        Transform.create("random_crop", size=9)(Sample(image=torch.zeros(1, 8, 20), target={}))
+
+
+def test_random_resized_crop_falls_back_to_the_central_square():
+    # No window of 3-4x the image area fits, so every attempt fails.
+    transform = Transform.create("random_resized_crop", size=4, scale=(3.0, 4.0))
+    image = torch.zeros(1, 4, 8)
+    image[..., 2:6] = 1.0
+    assert torch.equal(transform(Sample(image=image, target={})).image, torch.ones(1, 4, 4))
+
+
+def test_vertical_flip_without_boxes_and_unknown_flip_direction():
+    out = Transform.create("random_vflip", p=1.0)(Sample(image=torch.arange(4.0).reshape(1, 2, 2), target={}))
+    assert out.image.tolist() == [[[2.0, 3.0], [0.0, 1.0]]]
+    with pytest.raises(ValueError, match="image_height"):
+        flip_boxes(torch.zeros(1, 4), 4, f_type="v")
+    with pytest.raises(ValueError, match="f_type"):
+        flip_boxes(torch.zeros(1, 4), 4, 4, f_type="diagonal")

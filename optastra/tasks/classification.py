@@ -21,7 +21,8 @@ class ClassificationEvaluator:
     """Dataset-level accuracy from accumulated counts (correct / total) plus
     the sample-weighted mean loss -- exact regardless of batch sizes."""
 
-    def __init__(self):
+    def __init__(self, reduction: str = "mean"):
+        self.reduction = reduction   # how each batch's loss was reduced over its samples
         self.reset()
 
     def reset(self) -> None:
@@ -36,8 +37,8 @@ class ClassificationEvaluator:
         self.correct += int((output.predictions == labels).sum().item())
         self.total += n
         if output.loss is not None:
-            # output.loss is a mean over the batch -> weight it by the batch size.
-            self.loss_sum += float(output.loss) * n
+            # A batch-mean loss is weighted by the batch size; a batch-sum loss already is.
+            self.loss_sum += float(output.loss) * (n if self.reduction == "mean" else 1)
             self.loss_count += n
 
     def sync(self) -> None:
@@ -122,7 +123,7 @@ class ClassificationTask(Task):
         return torch.argmax(raw_preds.logits, dim=1)
 
     def build_evaluator(self) -> ClassificationEvaluator:
-        return ClassificationEvaluator()
+        return ClassificationEvaluator(self.reduction)
 
 
 classification_task_config = {

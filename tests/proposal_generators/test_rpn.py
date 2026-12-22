@@ -170,3 +170,31 @@ def test_rpn_clips_proposals_to_each_images_own_size():
 def test_rpn_rejects_non_xyxy_box_dim():
     with pytest.raises(ValueError, match="box_dim"):
         RPN(FeatureSpec(channels={"P3": 8}, strides={"P3": 8}), RPNConfig(box_dim=5))
+
+
+# ---- proposal selection ------------------------------------------------------
+
+def _one_level(objectness, image_sizes, **cfg):
+    N, _, h, w = objectness.shape
+    rpn = make_fixed_rpn({"P3": objectness}, {"P3": torch.zeros(N, 12, h, w)}, {"P3": 8}, **cfg)
+    return rpn(FeatureMaps(feature_maps={"P3": torch.zeros(N, 4, h, w)}, extra={keys.IMAGE_SIZES: image_sizes})).extra
+
+
+def test_proposals_are_the_best_anchors_in_score_order():
+    objectness = torch.full((1, 3, 4, 4), -5.0)
+    objectness[0, 1, 0, 0], objectness[0, 1, 3, 3] = 1.0, 2.0       # square anchors at two far corners
+    extra = _one_level(objectness, [(32, 32)], pre_nms_topk=2)
+    assert extra[keys.PROPOSALS].tolist() == [[0, 24, 24, 32, 32], [0, 0, 0, 8, 8]]
+    assert extra[keys.PROPOSAL_SCORES].tolist() == [2.0, 1.0]
+    assert len(_one_level(objectness, [(32, 32)], pre_nms_topk=2, post_nms_topk=1)[keys.PROPOSALS]) == 1
+
+
+@pytest.mark.parametrize("cfg", [{"min_box_size": 100.0}, {"pre_nms_topk": 0}])
+def test_an_image_can_have_no_proposals(cfg):
+    extra = _one_level(torch.zeros(2, 3, 4, 4), [(32, 32), (32, 32)], **cfg)
+    assert extra[keys.PROPOSALS].shape == (0, 5) and extra[keys.PROPOSAL_SCORES].shape == (0,)
+
+
+def test_image_sizes_must_match_the_batch():
+    with pytest.raises(ValueError, match="1 image sizes for a batch of 2"):
+        _one_level(torch.zeros(2, 3, 4, 4), [(32, 32)])

@@ -5,10 +5,10 @@ import warnings
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
 import torch
 from torch.utils.data import Dataset
 from torchvision.io import ImageReadMode, decode_image
-from PIL import Image, ImageDraw
 
 from .sample import Sample
 
@@ -160,19 +160,27 @@ class CocoDetectionDataset(Dataset[Sample]):
 
     @staticmethod
     def _decode_polygons(segmentation: list[Any], height: int, width: int) -> torch.Tensor | None:
-        canvas = Image.new("L", (width, height), 0)
-        draw = ImageDraw.Draw(canvas)
+        """Union of the polygons ([x0, y0, x1, y1, ...] each). A pixel belongs to a polygon if its
+        centre lies inside (even-odd rule), so the outline of a box covers exactly the box's pixels."""
+        mask = np.zeros((height, width), dtype=bool)
+        row_centres = np.arange(height) + 0.5
         drew = False
         for polygon in segmentation:
             if not isinstance(polygon, list) or len(polygon) < 6:
                 continue
-            xy = [float(v) for v in polygon]
-            points = [(xy[i], xy[i + 1]) for i in range(0, len(xy), 2)]
-            draw.polygon(points, outline=1, fill=1)
+            x0, y0 = np.asarray(polygon[: len(polygon) // 2 * 2], dtype=np.float64).reshape(-1, 2).T
+            x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
+            # Every edge that crosses a row's centre line toggles the pixels to its right.
+            rows, edges = np.nonzero((y0 <= row_centres[:, None]) != (y1 <= row_centres[:, None]))
+            t = (row_centres[rows] - y0[edges]) / (y1[edges] - y0[edges])
+            crossing = x0[edges] + t * (x1[edges] - x0[edges])
+            toggles = np.zeros((height, width + 1), dtype=np.int64)
+            np.add.at(toggles, (rows, np.clip(np.ceil(crossing - 0.5), 0, width).astype(np.int64)), 1)
+            mask |= np.cumsum(toggles, axis=1)[:, :width] % 2 == 1
             drew = True
         if not drew:
             return None
-        return torch.frombuffer(bytearray(canvas.tobytes()), dtype=torch.uint8).view(height, width)
+        return torch.from_numpy(mask.astype(np.uint8))
 
     def _decode_segmentation(self, segmentation: Any, height: int, width: int) -> torch.Tensor | None:
         if isinstance(segmentation, dict):
@@ -214,7 +222,7 @@ class CocoDetectionDataset(Dataset[Sample]):
             labels.append(self._category_to_index[int(annotation["category_id"])])
 
             segmentation = annotation.get("segmentation")
-            if segmentation is not None:
+            if segmentation:   # box-only files often write "segmentation": []
                 has_any_segmentation = True
                 decoded = self._decode_segmentation(segmentation, img_h, img_w)
                 if decoded is None:

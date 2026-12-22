@@ -226,3 +226,45 @@ def test_criterion_based_task_decode_passes_num_classes():
     )
     (sample,) = Task.create("detection_task", num_classes=3).decode_predictions(raw)
     assert sample.target["labels"].tolist() == [0]
+
+
+def test_detection_batches_and_model_outputs_are_checked():
+    task = Task.create("detection_task", num_classes=2)
+    with pytest.raises(ValueError, match="'inputs'"):
+        task.validate_batch({})
+    with pytest.raises(ValueError, match="'targets'"):
+        task.validate_batch({"inputs": 0}, "val")
+    task.validate_batch({"inputs": 0}, "predict")
+    with pytest.raises(ValueError, match="'boxes' and 'labels'"):
+        task.preprocess_targets([{"boxes": torch.zeros(0, 4)}])
+    with pytest.raises(TypeError, match="HeadOutput"):
+        task.validate_predictions(torch.zeros(1))
+    assert task.forward_model(lambda x: x + 1, 1) == 2      # a bare input is passed straight through
+
+
+def test_precomputed_rois_are_forwarded_in_every_stage():
+    task = Task.create("detection_task", num_classes=2)
+    batch = {"inputs": "images", "rois": "rois", "targets": []}
+    assert task.split_inputs_targets(batch, "predict") == ({"images": "images", "rois": "rois"}, None)
+    seen = {}
+    task.forward_model(lambda images, **kw: seen.update(kw), task.split_inputs_targets(batch, "val")[0])
+    assert seen == {"rois": "rois"}
+
+
+def test_criterion_based_task_without_postprocessor_or_num_classes():
+    class Minimal(CriterionBasedTask):
+        validate_batch = split_inputs_targets = preprocess_targets = forward_model = lambda self, *a: None
+
+    task, preds = Minimal(), HeadOutput()
+    assert task.decode_predictions(preds) is preds
+    task.postprocessor = Postprocessor.create("rcnn_postprocessor")
+    with pytest.raises(ValueError, match="num_classes"):
+        task.decode_predictions(preds)
+
+
+def test_point_detection_needs_points_and_inputs():
+    task = Task.create("point_detection_task")
+    with pytest.raises(ValueError, match="'points'"):
+        task.preprocess_targets([{"boxes": torch.zeros(1, 4)}])
+    with pytest.raises(ValueError, match="'inputs'"):
+        task.validate_batch({})

@@ -8,7 +8,7 @@ from ..state import TrainerState
 
 class CheckpointHook(Hook):
     """
-    Saves a resumable checkpoint every `save_every` iterations.
+    Saves a resumable checkpoint every `save_every` iterations (0 = never).
     File naming and format are owned by the Checkpointer.
     """
     main_process_only = True  # writes files / prints: rank 0 only in multi-process runs
@@ -19,7 +19,7 @@ class CheckpointHook(Hook):
         self.save_every = save_every
 
     def after_step(self, state: TrainerState) -> None:
-        if state.iter == 0 or state.iter % self.save_every != 0:
+        if self.save_every <= 0 or state.iter == 0 or state.iter % self.save_every != 0:
             return
         self.checkpointer.save(state, self.checkpointer.periodic_name(state.iter))
 

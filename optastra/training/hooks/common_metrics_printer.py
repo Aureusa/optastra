@@ -30,7 +30,7 @@ class CommonMetricPrinterHook(Hook):
         self.logger.propagate = True
 
     def after_step(self, state: TrainerState) -> None:
-        if state.iter % self.log_every != 0:
+        if self.log_every <= 0 or state.iter % self.log_every != 0:
             return
         s = state.storage
 
@@ -68,7 +68,7 @@ class CommonMetricPrinterHook(Hook):
 
     def after_eval_step(self, state: TrainerState) -> None:
         s = state.storage
-        if s.eval_iter % self.log_every != 0:
+        if self.log_every <= 0 or s.eval_iter % self.log_every != 0:
             return
 
         # Per-batch eval scalars live on their own storage axis.

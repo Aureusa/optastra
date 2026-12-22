@@ -231,8 +231,8 @@ Current behaviour of the code. If you fix one, remove it from this list.
   ImageNet-sized epochs. In a short run the defaults keep the prototypes frozen throughout.
 
 **Data and features**
-- Geometric transforms move `boxes`, `masks` and `mask`, but **not `points`**. Using them with
-  `point_detection_task` silently corrupts the targets.
+- Geometric transforms move `boxes`, `masks` and `mask`, but **not `points` or `proposals`**. Using them with
+  `point_detection_task`, or with precomputed Fast R-CNN proposals, silently corrupts the targets.
 - Not every neck forwards `extra` (FPN and pooling drop it). Architectures therefore set `image_sizes`
   after the neck.
 - With DDP, SimCLR negatives come only from the local process's batch; embeddings are not gathered.
@@ -240,10 +240,9 @@ Current behaviour of the code. If you fix one, remove it from this list.
 **Training**
 - Checkpoints restore Python's and torch's global RNG, but not the separate `transforms.rng` generator or
   the fp16 `GradScaler` state. Resumes that rely on either are not bit-exact.
-- `VisualizerHook` reads `batch["image"]`, but the collates produce `"inputs"`, so it raises `KeyError`.
 - `EMAHook` averages parameters only, not buffers such as BatchNorm statistics. `BYOLModel.update_target`
   does both.
-- The R-CNN `info()` methods raise `AttributeError`, because their submodules have no `info()`.
+- `classification_task` accepts `reduction="none"`, but the Trainer cannot use it: it needs a scalar loss.
 
 **Docs that disagree with the code**
 - `docs/extending.md` says heads are validated for `out_spec`. They are not, and most heads set none.

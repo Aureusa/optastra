@@ -159,4 +159,4 @@ def flip_boxes(boxes: torch.Tensor, image_width: int, image_height: int = None, 
         flipped_x1 = image_width - x2
         flipped_x2 = image_width - x1
         return torch.stack((flipped_x1, y1, flipped_x2, y2), dim=-1)
-    
+    raise ValueError(f"f_type must be 'h' or 'v', got {f_type!r}.")

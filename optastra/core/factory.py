@@ -115,6 +115,10 @@ class Factory(Generic[T]):
         for f in fields(self.cfg):
             print(f"  {f.name}: {f.type} = {getattr(self.cfg, f.name)!r}")
 
+    def info(self) -> str:
+        """One line naming the component and its configuration."""
+        return f"{type(self).__name__}({getattr(self, 'cfg', '')})"
+
     @classmethod
     def get_default_config(cls, name: str) -> Any:
         """A deep copy of the registered default config (None if configless)."""
@@ -132,8 +136,7 @@ class SpecFactory(Factory[T]):
     """
     Same as Factory, but entrypoint(in_spec, cfg) -- for anything wired
     against an upstream FeatureSpec (Neck, Head, ProposalGenerator,
-    RegionExtractor). Accepts either a FeatureSpec or a module exposing
-    .out_spec, resolved once here for every subclass.
+    RegionExtractor). Pass the upstream module's ``out_spec``.
     """
     @staticmethod
     def _validate_in_spec(in_spec: Any) -> None:

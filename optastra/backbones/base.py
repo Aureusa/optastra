@@ -52,7 +52,7 @@ class Backbone(nn.Module, Factory["Backbone"], ABC):
     @classmethod
     def _post_create(cls, backbone: "Backbone") -> "Backbone":
         """Ensure every created backbone exposes a valid FeatureSpec."""
-        if not isinstance(backbone.out_spec, FeatureSpec):
+        if not isinstance(getattr(backbone, "out_spec", None), FeatureSpec):
             raise ValueError(
                 f"{backbone.__class__.__name__} must define an 'out_spec' attribute of type FeatureSpec. Check docs for details."
             )

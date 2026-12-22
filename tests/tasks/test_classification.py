@@ -117,3 +117,51 @@ def test_classification_evaluator_uses_counts_across_unequal_batches():
 
     evaluator.reset()
     assert evaluator.summarize() == {}
+
+
+def test_mixed_labels_interpolate_the_two_losses():
+    task = ClassificationTask(ClassificationTaskConfig(label_smoothing=0.1))
+    logits = torch.randn(4, 3)
+    a, b = torch.tensor([0, 1, 2, 0]), torch.tensor([2, 2, 1, 0])
+    targets = task.preprocess_targets({"labels": a.int(), "labels_b": b.int(), "lam": 0.3})
+    loss = task.compute_losses(HeadOutput(logits=logits), targets)["ce_loss"]
+    # cross-entropy is linear in the target distribution, so this equals one loss on mixed (smoothed) targets
+    onehot = 0.3 * torch.eye(3)[a] + 0.7 * torch.eye(3)[b]
+    soft = 0.9 * onehot + 0.1 / 3
+    assert loss.item() == pytest.approx(-(soft * logits.log_softmax(1)).sum(1).mean().item(), rel=1e-5)
+
+
+def test_predict_needs_inputs_only_and_returns_classes():
+    task = ClassificationTask()
+    logits = torch.tensor([[0.0, 3.0], [1.0, 0.0]])
+    out = task.run_step(lambda x: HeadOutput(logits=logits), {"inputs": torch.zeros(2, 1)}, stage="predict")
+    assert out.loss is None and out.targets is None and out.metrics == {}
+    assert out.predictions.tolist() == [1, 0]
+    with pytest.raises(ValueError, match="inputs"):
+        task.run_step(None, {}, stage="predict")
+
+
+def test_targets_may_be_a_bare_label_tensor():
+    assert ClassificationTask().preprocess_targets(torch.tensor([1, 0], dtype=torch.int32))["labels"].dtype == torch.long
+
+
+@pytest.mark.parametrize("reduction", ["mean", "sum"])
+def test_evaluated_loss_is_the_per_sample_mean_for_every_reduction(reduction):
+    task = ClassificationTask(ClassificationTaskConfig(reduction=reduction))
+    logits, labels = torch.randn(6, 3), torch.randint(0, 3, (6,))
+    evaluator = task.build_evaluator()
+    for part in (slice(0, 4), slice(4, 6)):
+        batch = {"inputs": logits[part], "targets": {"labels": labels[part]}}
+        evaluator.process(task.run_step(lambda x: HeadOutput(logits=x), batch, "val"), batch)
+    expected = torch.nn.functional.cross_entropy(logits, labels).item()
+    assert evaluator.summarize()["total_loss"] == pytest.approx(expected, rel=1e-5)
+    evaluator.reset()
+    assert evaluator.summarize() == {}
+
+
+def test_model_output_type_and_fields_are_checked():
+    task = ClassificationTask()
+    with pytest.raises(TypeError, match="HeadOutput"):
+        task.validate_predictions(torch.zeros(1))
+    with pytest.raises(ValueError, match="logits"):
+        task.validate_predictions(HeadOutput())

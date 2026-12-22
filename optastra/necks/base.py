@@ -20,7 +20,7 @@ class Neck(nn.Module, SpecFactory["Neck"], ABC):
     @classmethod
     def _post_create(cls, neck: "Neck") -> "Neck":
         """Ensure every created neck exposes a valid FeatureSpec."""
-        if not isinstance(neck.out_spec, FeatureSpec):
+        if not isinstance(getattr(neck, "out_spec", None), FeatureSpec):
             raise ValueError(
                 f"{neck.__class__.__name__} must define an 'out_spec' attribute of type FeatureSpec. Check docs for details."
             )

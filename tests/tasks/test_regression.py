@@ -194,3 +194,8 @@ def test_trainer_learns_linear_targets_and_reports_dataset_metrics():
     assert after["mae"] < 0.05 < before["mae"]
     assert after["r2"] > 0.99
     assert trainer.storage.latest()["val_r2"] == pytest.approx(after["r2"])
+
+
+def test_batches_need_inputs_and_targets():
+    with pytest.raises(ValueError, match="'inputs'"):
+        RegressionTask().validate_batch({})

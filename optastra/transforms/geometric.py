@@ -171,6 +171,16 @@ def _hflip(img: torch.Tensor) -> torch.Tensor:
     return img.index_select(-1, torch.arange(img.shape[-1] - 1, -1, -1, device=img.device))
 
 
+def _reflect_pad(img: torch.Tensor, pad: int) -> torch.Tensor:
+    """Pad all four sides by reflection. Same as F.pad(padding_mode="reflect"), which is limited to
+    pad < size, but keeps bouncing between the borders for larger pads (elongated images)."""
+    for dim in (-2, -1):
+        last = img.shape[dim] - 1
+        idx = torch.arange(-pad, last + pad + 1, device=img.device) % max(2 * last, 1)
+        img = img.index_select(dim, torch.where(idx > last, 2 * last - idx, idx))
+    return img
+
+
 def _center_offset(size: int, crop: int) -> int:
     """Top/left offset F.center_crop uses (negative -> the crop zero-pads)."""
     return int(round((size - crop) / 2.0)) if size >= crop else -((crop - size) // 2)
@@ -255,7 +265,7 @@ class RandomRotation(Transform):
         h, w = image.shape[-2:]
         # pad enough that the rotated corners never expose the border
         pad = int(math.ceil((math.sqrt(h ** 2 + w ** 2) - min(h, w)) / 2)) + 1
-        padded = F.pad(image, pad, padding_mode="reflect")
+        padded = _reflect_pad(image, pad)
         rotated = F.rotate(padded, angle, interpolation=self.interpolation, expand=False)
         return F.center_crop(rotated, [h, w])
 

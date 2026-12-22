@@ -15,14 +15,14 @@ class ConsoleLoggerHook(Hook):
         self.logger.propagate = True
 
     def after_step(self, state: TrainerState) -> None:
-        if state.iter % self.log_every != 0:
+        if self.log_every <= 0 or state.iter % self.log_every != 0:
             return
         loss = state.storage.smoothed("total_loss")
         self.logger.info(f"iter {state.iter}/{state.max_iter}  total_loss={loss:.4f}")
 
     def after_eval_step(self, state: TrainerState) -> None:
         storage = state.storage
-        if storage.eval_iter % self.log_every != 0:
+        if self.log_every <= 0 or storage.eval_iter % self.log_every != 0:
             return
 
         eval_metrics = storage.latest_fresh(max_age=0, axis="eval_iter")

@@ -1,4 +1,5 @@
 import json
+import warnings
 
 import numpy as np
 import pytest
@@ -7,6 +8,7 @@ from PIL import Image
 from torchvision.io import write_png
 
 from optastra.data import CocoDetectionDataset, build_dataloader, load_data_from_coco_json
+from optastra.data.coco import image_to_float
 from optastra.tasks import Task
 
 
@@ -202,3 +204,103 @@ def test_coco_loader_decodes_compressed_rle_strings():
     expected[3:7] = 1
     expected[12:18] = 1
     assert torch.equal(mask, expected.view(6, 4).t())  # runs are column-major
+
+
+# ---- segmentation decoding ---------------------------------------------------
+
+_ONE_CATEGORY = [{"id": 1, "name": "a"}]
+
+
+def _annotation(segmentation, bbox=(1, 1, 3, 2), **extra):
+    return {"id": 1, "image_id": 1, "category_id": 1, "bbox": list(bbox), "segmentation": segmentation, **extra}
+
+
+def _polygon_mask(polygons, height=8, width=8):
+    return CocoDetectionDataset._decode_polygons(polygons, height, width)
+
+
+def test_polygon_covers_the_pixels_whose_centres_it_contains():
+    # The outline of the box (2, 2, 6, 5) is exactly the pixels [2, 6) x [2, 5), as in the box convention.
+    expected = torch.zeros(8, 8, dtype=torch.uint8)
+    expected[2:5, 2:6] = 1
+    assert torch.equal(_polygon_mask([[2, 2, 6, 2, 6, 5, 2, 5]]), expected)
+    assert torch.equal(_polygon_mask([[2, 5, 6, 5, 6, 2, 2, 2]]), expected)            # other orientation
+    # Triangle x + y < 8: the centre of pixel (x, y) is inside if x + y + 1 < 8.
+    y, x = torch.meshgrid(torch.arange(8), torch.arange(8), indexing="ij")
+    assert torch.equal(_polygon_mask([[0, 0, 8, 0, 0, 8]]), (x + y + 1 < 8).to(torch.uint8))
+
+
+def test_polygons_of_one_object_are_united_and_clipped_to_the_image():
+    expected = torch.zeros(8, 8, dtype=torch.uint8)
+    expected[0:3, 0:3] = 1
+    expected[2:8, 2:8] = 1
+    assert torch.equal(_polygon_mask([[-4, -4, 3, -4, 3, 3, -4, 3], [2, 2, 20, 2, 20, 20, 2, 20], [1, 1]]), expected)
+    assert _polygon_mask([[1, 1, 2, 2]]) is None       # fewer than 3 points is not a polygon
+
+
+def test_dataset_returns_polygon_masks(tmp_path):
+    path = _write_coco(tmp_path, [_annotation([[1, 1, 4, 1, 4, 3, 1, 3]])], _ONE_CATEGORY, height=4, width=6)
+    masks = load_data_from_coco_json(path)[0].target["masks"]
+    assert masks.shape == (1, 4, 6) and masks.sum() == 6 and masks[0, 1:3, 1:4].all()
+
+
+@pytest.mark.parametrize("segmentation", [
+    {"counts": [1, 2], "size": [4]},           # malformed size
+    {"counts": None, "size": [4, 6]},          # no counts
+    {"counts": [0, 4], "size": [2, 2]},        # another image's size
+    "not a segmentation",
+])
+def test_undecodable_segmentation_drops_the_masks_and_warns_once(tmp_path, segmentation):
+    path = _write_coco(tmp_path, [_annotation(segmentation)], _ONE_CATEGORY, height=4, width=6)
+    dataset = load_data_from_coco_json(path)
+    with pytest.warns(UserWarning, match="could not be decoded"):
+        target = dataset[0].target
+    assert "masks" not in target and target["boxes"].tolist() == [[1, 1, 4, 3]]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        dataset[0]
+
+
+def test_empty_segmentation_means_no_mask_and_is_not_an_error(tmp_path):
+    # Box-only COCO files commonly write "segmentation": [].
+    path = _write_coco(tmp_path, [_annotation([])], _ONE_CATEGORY, height=4, width=6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        target = load_data_from_coco_json(path)[0].target
+    assert "masks" not in target and len(target["boxes"]) == 1
+
+
+def test_masks_are_dropped_if_only_some_objects_have_one(tmp_path):
+    path = _write_coco(tmp_path, [_annotation([]), _annotation([[1, 1, 4, 1, 4, 3, 1, 3]])], _ONE_CATEGORY, height=4, width=6)
+    with pytest.warns(UserWarning, match="could not be decoded"):
+        target = load_data_from_coco_json(path)[0].target
+    assert "masks" not in target and len(target["boxes"]) == 2
+
+
+def test_short_rle_is_padded_with_background():
+    mask = CocoDetectionDataset._decode_rle({"counts": [1, 2], "size": [2, 3]}, 2, 3)
+    assert mask.tolist() == [[0, 1, 0], [1, 0, 0]]      # column-major
+
+
+def test_crowd_and_degenerate_boxes_are_skipped(tmp_path):
+    path = _write_coco(tmp_path, [
+        _annotation(None, iscrowd=1), _annotation(None, bbox=(1, 1, 0, 2)), _annotation(None, bbox=(0, 0, 2, 2)),
+    ], _ONE_CATEGORY, height=4, width=6)
+    assert load_data_from_coco_json(path)[0].target["boxes"].tolist() == [[0, 0, 2, 2]]
+
+
+def test_image_root_and_channels_options(tmp_path):
+    path = _write_coco(tmp_path, [], [])
+    moved = tmp_path / "elsewhere"
+    (tmp_path / "images").rename(moved)
+    assert len(load_data_from_coco_json(path)) == 1
+    assert load_data_from_coco_json(path).image_root == tmp_path      # no images/ next to the json
+    assert load_data_from_coco_json(path, moved)[0].image.shape[0] == 3
+    with pytest.raises(ValueError, match="channels must be one of"):
+        load_data_from_coco_json(path, channels="cmyk")
+
+
+def test_image_to_float_keeps_float_images_unscaled():
+    image = torch.tensor([3.0, -7.5], dtype=torch.float64)
+    out = image_to_float(image)
+    assert out.dtype == torch.float32 and out.tolist() == [3.0, -7.5]

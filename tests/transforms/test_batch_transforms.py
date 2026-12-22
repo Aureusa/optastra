@@ -54,3 +54,11 @@ def test_non_dict_targets_raise_clear_error():
     batch = {"inputs": torch.rand(2, 3, 4, 4), "targets": [{"labels": torch.tensor([0])}] * 2}
     with pytest.raises(TypeError, match="dict"):
         BatchTransform.create("cutmix", p=1.0)(batch)
+
+
+@pytest.mark.parametrize("name", ["mixup", "cutmix"])
+def test_probability_zero_and_wrong_target_type(name):
+    batch = {"inputs": torch.rand(2, 1, 4, 4), "targets": torch.tensor([0, 1])}
+    assert BatchTransform.create(name, p=0.0)(batch) is batch
+    with pytest.raises(TypeError, match="to be a dict"):
+        BatchTransform.create(name, p=1.0)(batch)

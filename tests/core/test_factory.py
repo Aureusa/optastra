@@ -4,8 +4,16 @@ import pytest
 
 from optastra import get_component_parameters
 from optastra.backbones import Backbone
-from optastra.core.factory import Factory
+from optastra.core.component_ref import ComponentRef, ComponentRefConfigMixin, _serialize_config, component_field
+from optastra.core.factory import Factory, list_all_registered_components, list_all_registered_families
 from optastra.core.registry import FamilyRegistry
+from optastra.data.collate import CollateFn
+from optastra.decoders import Decoder
+from optastra.heads import Head
+from optastra.necks import Neck
+from optastra.nn.features import FeatureSpec
+from optastra.proposal_generators import ProposalGenerator
+from optastra.region_extractors import RegionExtractor
 
 
 class _Widget(Factory["_Widget"]):
@@ -72,3 +80,82 @@ def test_backbone_factory_functions_are_not_injected_into_package_exports():
     assert "resnet50" not in resnet.__all__
     assert "ResNetConfig" in backbones.__all__
     assert Backbone.create("resnet18") is not None
+
+
+# ---- package-wide helpers ----------------------------------------------------
+
+def test_list_all_registered_components_filters():
+    assert "resnet18" in list_all_registered_components()["backbone"]
+    assert list_all_registered_components(family="neck", filter="^fpn$") == {"neck": ["fpn"]}
+    assert list_all_registered_components(family="nope") == {}
+    found = list_all_registered_components(filter="^resnet18$")
+    assert found == {"backbone": ["resnet18"]}              # families without a hit are left out
+    assert set(list_all_registered_families()) >= {"backbone", "neck", "head", "task", "algorithm", "optimizer"}
+
+
+def test_get_component_parameters():
+    assert get_component_parameters("fpn")["out_channels"] == 256
+    assert get_component_parameters("fpn", family="neck") == get_component_parameters("fpn")
+    assert get_component_parameters("dense", family="collate") == {}     # no config
+    with pytest.raises(ValueError, match="Family 'nope'"):
+        get_component_parameters("fpn", family="nope")
+    with pytest.raises(ValueError, match="not registered in any family"):
+        get_component_parameters("nope")
+
+
+def test_registry_reports_the_defining_module():
+    assert Backbone._registry.get_module("resnet18") == "resnet"
+    assert "resnet18" in Backbone.list_all(module="resnet") and "vgg16" not in Backbone.list_all(module="resnet")
+    assert Backbone.list_all(filter="resnet(") == []        # an invalid regex is taken literally
+
+
+def test_describe_prints_defaults_and_describe_instance_the_actual_values(capsys):
+    Neck.describe("fpn")
+    assert "out_channels: int = 256" in capsys.readouterr().out
+    Neck.create("fpn", FeatureSpec(channels={"C3": 4}, strides={"C3": 8}), out_channels=16).describe_instance()
+    assert "out_channels: int = 16" in capsys.readouterr().out
+
+
+def test_one_family_name_cannot_have_two_factories():
+    with pytest.raises(ValueError, match="already registered by Backbone"):
+        class Impostor(Factory):
+            _registry = FamilyRegistry("backbone")
+
+
+def test_spec_factories_take_a_feature_spec():
+    with pytest.raises(TypeError, match="FeatureSpec"):
+        Neck.create("fpn", {"C3": 4})
+
+
+@pytest.mark.parametrize("family, args", [
+    (Backbone, ()), (Neck, (FeatureSpec(embed_dim=1),)), (Decoder, (FeatureSpec(embed_dim=1),)),
+    (ProposalGenerator, (FeatureSpec(embed_dim=1),)), (RegionExtractor, (FeatureSpec(embed_dim=1),)),
+])
+def test_components_without_out_spec_are_rejected_by_name(family, args):
+    class Forgetful(family):
+        pass
+
+    name = f"forgetful_{family.__name__}"
+    family.register(lambda *a: Forgetful(), name=name)
+    try:
+        with pytest.raises(ValueError, match="Forgetful must .*out_spec"):
+            family.create(name, *args)
+        with pytest.raises(NotImplementedError):
+            Forgetful().forward(*[None] * (2 if family is RegionExtractor else 1))
+    finally:
+        del family._registry._components[name]
+
+
+def test_component_refs_work_in_frozen_configs_and_expand_for_display():
+    @dataclass(frozen=True)
+    class Cfg(ComponentRefConfigMixin):
+        neck: ComponentRef = component_field(Neck, default_name="fpn", default_overrides={"out_channels": 8})
+        collate: ComponentRef = component_field(CollateFn, default_name="dense")
+        head: ComponentRef | None = component_field(Head, optional=True)
+
+    cfg = Cfg(neck=("fpn", {"out_channels": 32}))
+    assert cfg.neck == ComponentRef("fpn", {"out_channels": 32}) and cfg.head is None
+    shown = _serialize_config(cfg)
+    assert shown["neck"] == {"name": "fpn", "out_channels": 32, "in_features": []}
+    assert shown["collate"] == {"name": "dense"} and shown["head"] is None
+    assert _serialize_config([ComponentRef("x", {"cls": Cfg})]) == [{"name": "x", "cls": "Cfg"}]

@@ -115,12 +115,13 @@ class BYOLTask(Algorithm):
         """
         Compute metrics for monitoring, e.g., the standard deviation of the online and target representations.
         """
-        # Normalize representations
-        online_z1 = F.normalize(raw_preds["online_z1"], dim=-1)
-        online_z2 = F.normalize(raw_preds["online_z2"], dim=-1)
+        # Normalize representations. In float64, which autocast leaves alone: under bf16/fp16 the
+        # covariance below would come out in low precision, for which CUDA has no eigvalsh.
+        online_z1 = F.normalize(raw_preds["online_z1"].double(), dim=-1)
+        online_z2 = F.normalize(raw_preds["online_z2"].double(), dim=-1)
 
-        target_z1 = F.normalize(raw_preds["target_z1"], dim=-1)
-        target_z2 = F.normalize(raw_preds["target_z2"], dim=-1)
+        target_z1 = F.normalize(raw_preds["target_z1"].double(), dim=-1)
+        target_z2 = F.normalize(raw_preds["target_z2"].double(), dim=-1)
 
         # ------------------------------------------------------------
         # 1. Positive-pair similarity
@@ -133,6 +134,10 @@ class BYOLTask(Algorithm):
             (online_z1 * target_z2).sum(dim=-1).mean()
             + (online_z2 * target_z1).sum(dim=-1).mean()
         )
+
+        if online_z1.shape[0] < 2:
+            # The other metrics compare different images; a NaN here would spoil the evaluation's mean.
+            return {"byol_pos_cos": pos_cos.item()}
 
         # ------------------------------------------------------------
         # 2. Negative / different-image similarity
@@ -176,7 +181,7 @@ class BYOLTask(Algorithm):
         # 1 = complete collapse
         # D = approximately full-rank representation.
         # ------------------------------------------------------------
-        z = torch.cat([online_z1, online_z2], dim=0).float()
+        z = torch.cat([online_z1, online_z2], dim=0)
         z = z - z.mean(dim=0, keepdim=True)
 
         cov = z.T @ z / max(z.shape[0] - 1, 1)

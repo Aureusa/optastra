@@ -17,7 +17,7 @@ class RegionExtractor(nn.Module, SpecFactory["RegionExtractor"], ABC):
 
     @classmethod
     def _post_create(cls, module: "RegionExtractor") -> "RegionExtractor":
-        if not isinstance(module.out_spec, FeatureSpec):
+        if not isinstance(getattr(module, "out_spec", None), FeatureSpec):
             raise ValueError(
                 f"{module.__class__.__name__} must define 'out_spec' as FeatureSpec."
             )
