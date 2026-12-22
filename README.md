@@ -92,8 +92,10 @@ segmentation, Swin, MAE, CLIP, a DINOv2 preset, and mAP. Training on several mac
 
 ## Documentation
 
+Read it at **[aureusa.github.io/optastra](https://aureusa.github.io/optastra/)**, or here:
+
 - **[Guide](docs/guide.md)**: classify, predict, regress, pretrain, detect, use several GPUs.
 - **[Extending](docs/extending.md)**: how the parts fit together, and how to add your own.
 - **[Examples](examples/)**: eight scripts that run on a CPU without any data.
-- **[API reference](docs/api.md)**: `pip install -e ".[docs]" && mkdocs serve`.
+- **[API reference](https://aureusa.github.io/optastra/api/)**: every module, from its docstrings.
 - **[Contributing](CONTRIBUTING.md)**

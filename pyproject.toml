@@ -54,7 +54,7 @@ notebook = [
 
 # Needed only for building the documentation site (mkdocs serve / build).
 docs = [
-    "mkdocs>=1.5",
+    "mkdocs>=1.5,<2",   # 2.0 drops the plugins and themes used here
     "mkdocs-material>=9.5",
     "mkdocstrings[python]>=0.24",
 ]
