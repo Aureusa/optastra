@@ -20,7 +20,7 @@ This file holds what you need before editing. Further reading:
 ```bash
 pip install -e ".[dev]"                              # Python >= 3.10, torch >= 2.1
 python -m pytest tests/<family> -q                   # while iterating
-python -m pytest -q                                  # full suite (~480 test functions, many parametrized)
+python -m pytest -q                                  # full suite (~650 test functions, many parametrized)
 python examples/04_list_and_describe_components.py   # what is registered
 ```
 
@@ -35,6 +35,18 @@ immediately affects their scripts, including jobs that start later. They import 
 (`optastra.training.hooks.early_stopping`, `optastra.transforms.rng`, `optastra.nn.features`, ...), so
 treat module paths, config field names, registry names and `state_dict` keys as public API. Do large
 or breaking refactors on a branch or in a git worktree, and ask first.
+
+## Tests are part of every change
+
+**Always add tests when you develop something new**, in the same change, without being asked. This holds for
+components, config options, hooks, helpers and bug fixes. Work without tests is not finished.
+
+- Cover every new branch, including the error paths and the edge cases that occur in practice: an empty batch
+  or image, a last batch of one sample, non-square images, channel counts other than 3, `bf16` autocast.
+- Check **values** against a hand-computed or reference result, not only shapes or "it runs".
+- For a bug fix, write the test first and see it fail on the old code.
+- Line coverage was 99% in December 2026; do not let it drop. Measure with `pip install coverage`, then
+  `coverage run --branch --source=optastra -m pytest tests/<family>` and `coverage report -m`.
 
 ## How data flows
 
