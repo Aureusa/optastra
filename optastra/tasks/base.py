@@ -144,6 +144,19 @@ class Task(ABC, Factory["Task"]):
         that need dataset-level accumulation (counts, mAP, ...)."""
         return MeanMetricEvaluator()
 
+    # --- per-step state: override for tasks that change during training ---
+    def after_optimizer_step(self, state) -> None:
+        """Called by the Trainer after every optimizer step, before any hook:
+        the place for EMA teachers and step-driven schedules. `state` is the
+        TrainerState."""
+
+    def state_dict(self) -> dict:
+        """What a resumed run needs back, e.g. a step counter. Part of every checkpoint."""
+        return {}
+
+    def load_state_dict(self, state: dict) -> None:
+        pass
+
     def validate_predictions(self, raw_preds: Any) -> None:
         if not isinstance(raw_preds, HeadOutput):
             raise TypeError(f"Model output must be a HeadOutput, got {type(raw_preds)}.")

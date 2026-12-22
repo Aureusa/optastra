@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from optastra import Algorithm, Optimizer, Trainer
-from optastra.algorithms import AlgorithmHook, BYOLModel, BYOLTask
+from optastra.algorithms import BYOLModel, BYOLTask
 from optastra.training import Checkpointer
 
 SMALL_MLP = {"hidden_dim": 32, "out_dim": 16}
@@ -77,7 +77,8 @@ def test_target_moves_by_exactly_the_ema_formula_after_a_step():
     torch.manual_seed(0)
     algo, model = _byol(base_momentum=0.9, final_momentum=0.9)
     optimizer = Optimizer.create("sgd", model, lr=0.1)
-    # No algorithm hooks: take one plain optimizer step, then apply the hook by hand.
+    # Hold back the update during one plain optimizer step, then apply it by hand.
+    algo.after_optimizer_step = lambda state: None
     trainer = Trainer(model, algo, optimizer, device="cpu")
     target_before = _snapshot(model.target_backbone)
     _train(trainer, _loader(1), max_iter=1)
@@ -86,7 +87,8 @@ def test_target_moves_by_exactly_the_ema_formula_after_a_step():
     target = _snapshot(model.target_backbone)   # includes BN stats the target updated in its own forward
     assert any(not torch.equal(online[k], target_before[k]) for k in online), "optimizer step changed nothing"
 
-    AlgorithmHook(algo).after_step(trainer.state)
+    del algo.after_optimizer_step
+    algo.after_optimizer_step(trainer.state)
 
     updated = _snapshot(model.target_backbone)
     m = 0.9
@@ -104,10 +106,10 @@ def test_target_moves_by_exactly_the_ema_formula_after_a_step():
     assert trainer.storage.latest()["byol_momentum"] == pytest.approx(m)
 
 
-def test_algorithm_hooks_update_the_target_during_training():
+def test_the_trainer_updates_the_target_during_training():
     torch.manual_seed(0)
     algo, model = _byol()
-    trainer = Trainer(model, algo, Optimizer.create("sgd", model, lr=0.1), hooks=algo.hooks(), device="cpu")
+    trainer = Trainer(model, algo, Optimizer.create("sgd", model, lr=0.1), device="cpu")
     before = _snapshot(model.target_projector)
     _train(trainer, _loader(3), max_iter=3)
     after = _snapshot(model.target_projector)
@@ -121,19 +123,18 @@ def test_ema_state_round_trips_through_checkpointer(tmp_path):
 
     torch.manual_seed(0)
     algo_ref, model_ref = _byol(total_steps=4)
-    trainer_ref = Trainer(model_ref, algo_ref, Optimizer.create("sgd", model_ref, lr=0.1),
-                          hooks=algo_ref.hooks(), device="cpu")
+    trainer_ref = Trainer(model_ref, algo_ref, Optimizer.create("sgd", model_ref, lr=0.1), device="cpu")
     _train(trainer_ref, loader, max_iter=4)
 
     torch.manual_seed(0)
     algo_a, model_a = _byol(total_steps=4)
-    trainer_a = Trainer(model_a, algo_a, Optimizer.create("sgd", model_a, lr=0.1), hooks=algo_a.hooks(), device="cpu")
+    trainer_a = Trainer(model_a, algo_a, Optimizer.create("sgd", model_a, lr=0.1), device="cpu")
     _train(trainer_a, loader[:2], max_iter=2)
     path = Checkpointer(str(tmp_path)).save(trainer_a.state, "ckpt_1.pt")
 
     torch.manual_seed(123)   # different init, overwritten by the checkpoint
     algo_b, model_b = _byol(total_steps=4)
-    trainer_b = Trainer(model_b, algo_b, Optimizer.create("sgd", model_b, lr=0.1), hooks=algo_b.hooks(), device="cpu")
+    trainer_b = Trainer(model_b, algo_b, Optimizer.create("sgd", model_b, lr=0.1), device="cpu")
     Checkpointer(str(tmp_path)).load(trainer_b.state, path)
     assert algo_b.step == 2
     _train(trainer_b, loader[2:], max_iter=4)   # resumes at iter 2

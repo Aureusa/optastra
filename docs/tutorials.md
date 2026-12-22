@@ -97,14 +97,14 @@ unlabelled images, and fine-tuning adapts them to the labels.
 algo = Algorithm.create("byol", backbone="resnet50")    # or "simclr"; any registered backbone
 model = algo.build_model()                              # backbone + projector (+ predictor, EMA target)
 views = MultiViewTransform(augment, n_views=2)          # each Sample -> two augmented views
-trainer = Trainer(model, algo, optimizer, hooks=algo.hooks() + [CheckpointHook(out_dir, save_every=5000)])
+trainer = Trainer(model, algo, optimizer, hooks=[CheckpointHook(out_dir, save_every=5000)])
 ...
 export_backbone(Checkpointer(out_dir).latest(), "backbone.pt")       # just the backbone weights
 model = build_sequential_model(("resnet50", {"weights": "backbone.pt"}), ["global_avg_pool"], head)
 ```
 
-- `algo.hooks()` is required: it updates BYOL's EMA target network after
-  every optimizer step and saves its schedule in checkpoints.
+- The Trainer updates BYOL's EMA target network after every optimizer step
+  and saves its schedule in checkpoints.
 - `weights=` also accepts a full training checkpoint directly. The
   backbone's key prefix (`online_backbone.`, `backbone.`, `0.`, and
   `torch.compile`'s `_orig_mod.`) is detected automatically.
@@ -129,7 +129,7 @@ views = Transform.create("multi_view", views=[
     {"transforms": [("random_resized_crop", {"size": 224, "scale": (0.32, 1.0)}), ...], "count": 2},   # global, first
     {"transforms": [("random_resized_crop", {"size": 96, "scale": (0.05, 0.32)}), ...], "count": 8},   # local
 ])
-hooks = algo.hooks() + [SchedulerHook(scheduler), WeightDecayScheduleHook(0.04, 0.4)]
+hooks = [SchedulerHook(scheduler), WeightDecayScheduleHook(0.04, 0.4)]
 ```
 
 - **Views.** A group is any transform pipeline plus a count. Changing how views
@@ -267,7 +267,7 @@ The model, Trainer and hooks need no changes.
   scalars appear in the console log and in `logs/metrics.jsonl` without any
   other change.
 - `state.should_stop = True` ends training cleanly. Early stopping works
-  this way, and so does the simulated crash in `11`.
+  this way.
 - Checkpoints contain model, optimizer, every hook's state (scheduler,
   early stopping, BYOL schedule, ...) and the RNG state. Resuming with
   `ResumeHook` from an epoch-boundary checkpoint reproduces an

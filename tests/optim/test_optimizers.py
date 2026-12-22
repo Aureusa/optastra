@@ -110,3 +110,11 @@ def test_optimizer_create_rejects_unknown_name():
         assert False, "Expected ValueError for missing optimizer"
     except ValueError as e:
         assert "not registered" in str(e)
+
+
+def test_lr_multipliers_as_a_plain_option():
+    model = nn.ModuleDict({"backbone": nn.Linear(2, 2), "head": nn.Linear(2, 2)})
+    lrs = lambda **kw: sorted({round(g["lr"], 6) for g in Optimizer.create("adamw", model, lr=0.01, **kw).param_groups})
+    assert lrs(lr_multipliers={"backbone": 0.1}) == [0.001, 0.01]
+    assert lrs(param_groups=ParamGroupConfig(lr_multipliers={"head": 0.5}), lr_multipliers={"backbone": 0.1}) == [0.001, 0.01]
+    assert lrs() == [0.01]

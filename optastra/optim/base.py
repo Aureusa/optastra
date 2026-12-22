@@ -1,4 +1,6 @@
 from __future__ import annotations
+from dataclasses import replace
+
 import torch.nn as nn
 import torch.optim as optim
 
@@ -17,7 +19,12 @@ class Optimizer(Factory["Optimizer"]):
     Registered optimizer configs are expected to have `lr` and
     `weight_decay` fields: both are threaded into every param group
     (`build_param_groups`), so per-group LR multipliers and the no-decay
-    bucket (norm/bias/pos_embed/...) are applied on top of them."""
+    bucket (norm/bias/pos_embed/...) are applied on top of them.
+
+        Optimizer.create("adamw", model, lr=1e-3, lr_multipliers={"backbone": 0.1})
+
+    `lr_multipliers` is short for the field of that name in `param_groups`,
+    and wins over it."""
 
     _registry = FamilyRegistry("optimizer")
 
@@ -27,7 +34,8 @@ class Optimizer(Factory["Optimizer"]):
         name: str,
         model: nn.Module,
         *,
-        param_groups: ParamGroupConfig = ParamGroupConfig(),
+        param_groups: ParamGroupConfig | None = None,
+        lr_multipliers: dict[str, float] | None = None,
         **overrides,
     ) -> optim.Optimizer:
         cls._check_registered(name)
@@ -35,6 +43,9 @@ class Optimizer(Factory["Optimizer"]):
         entrypoint = cls._registry.get_entrypoint(name)
         cfg = cls._build_cfg(name, overrides)
 
+        param_groups = param_groups or ParamGroupConfig()
+        if lr_multipliers is not None:
+            param_groups = replace(param_groups, lr_multipliers=lr_multipliers)
         groups = build_param_groups(
             model, param_groups, base_lr=cfg.lr, base_weight_decay=getattr(cfg, "weight_decay", 0.0),
         )

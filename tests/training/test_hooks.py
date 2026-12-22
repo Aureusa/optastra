@@ -202,28 +202,28 @@ def test_eval_hook_runs_eval_fn_on_period_and_after_train_without_writing_storag
 
     hook = EvalHook(eval_period=2, eval_fn=eval_fn, prefix="val")
 
-    state.iter = 0
-    hook.after_step(state)
-    state.iter = 2
-    hook.after_step(state)
-    state.iter = 3
-    hook.after_step(state)
-    assert calls == [2]
+    def finish_step(it):
+        state.iter, state.step = it, it + 1
+        hook.after_step(state)
+
+    finish_step(0)
+    finish_step(1)
+    finish_step(2)
+    assert calls == [1]      # after 2 completed steps
 
     hook.after_train(state)  # final eval on the last weights
-    assert calls == [2, 3]
+    assert calls == [1, 2]
     # Storage is written by Trainer.evaluate(), never re-written by the hook.
     assert "val_accuracy" not in state.storage.latest()
 
-    state.iter = 4
-    hook.after_step(state)
+    finish_step(3)
     hook.after_train(state)  # already evaluated at this iter -> skipped
-    assert calls == [2, 3, 4]
+    assert calls == [1, 2, 3]
 
 
 def test_checkpoint_hook_writes_expected_checkpoint_file(tmp_path):
     state = _build_state()
-    state.iter = 4
+    state.iter, state.step = 3, 4
 
     hook = CheckpointHook(str(tmp_path), save_every=2)
     hook.after_step(state)
@@ -407,7 +407,7 @@ def test_eval_summaries_persist_in_storage_and_reach_metrics_jsonl(tmp_path):
         EvalHook(2, eval_fn=lambda: trainer.evaluate(val)),
         JSONWriterHook(str(tmp_path), log_every=1),
     ])
-    trainer.train(train, max_iter=4)   # evals at iter 2 and after training (iter 3)
+    trainer.train(train, max_iter=4)   # evals after 2 and 4 steps (iters 1 and 3)
 
     # Expected values from the final weights, computed by hand over the whole val set.
     with torch.no_grad():
@@ -424,7 +424,7 @@ def test_eval_summaries_persist_in_storage_and_reach_metrics_jsonl(tmp_path):
 
     records = [json.loads(line) for line in (tmp_path / "metrics.jsonl").read_text().splitlines()]
     summaries = [r for r in records if r["phase"] == "eval_summary"]
-    assert [r["iter"] for r in summaries] == [2, 3]
+    assert [r["iter"] for r in summaries] == [1, 3]
     assert summaries[-1]["metrics"]["val_accuracy"] == pytest.approx(accuracy)
     assert summaries[-1]["metrics"]["val_total_loss"] == pytest.approx(loss, rel=1e-5)
     # Train records keep reporting train scalars only.
@@ -433,7 +433,7 @@ def test_eval_summaries_persist_in_storage_and_reach_metrics_jsonl(tmp_path):
 
 
 def _frozen_run(eval_mode: bool):
-    """4 SGD steps on a tiny ResNet classifier with FreezeBackboneHook, an eval at iter 2 in between."""
+    """4 SGD steps on a tiny ResNet classifier with FreezeBackboneHook, evaluations after steps 2 and 4."""
     from optastra.core.build import build_sequential_model
     from optastra.training.hooks.freeze_backbone import FreezeBackboneHook
 
@@ -458,7 +458,7 @@ def test_freeze_backbone_eval_mode_keeps_batchnorm_statistics():
     assert any(k.endswith("running_mean") for k in backbone)
     assert all(torch.equal(after[k], before[k]) for k in backbone)      # weights AND BN running stats fixed
     assert any(not torch.equal(after[k], before[k]) for k in after if k.startswith("2."))   # head trained
-    assert not model[0].training                                       # still eval after the mid-run evaluation
+    assert not model[0].training                                       # still eval after the evaluations
 
 
 def test_freeze_backbone_without_eval_mode_updates_batchnorm_statistics():

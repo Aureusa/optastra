@@ -3,8 +3,8 @@ labelled task. Toy-sized (synthetic data, CPU, a few seconds) but the same
 shape as a real SSL transfer experiment:
 
     1. BYOL pretraining. The algorithm builds its own model from config, so
-       swapping the backbone is a config change, and `algo.hooks()` keeps the
-       EMA target network updated (and checkpointed) after every step.
+       swapping the backbone is a config change. The Trainer updates the EMA
+       target network after every step, and checkpoints hold its schedule.
     2. `export_backbone` pulls the pretrained online backbone out of the
        training checkpoint as a plain state_dict.
     3. Fine-tuning: `weights=` on the backbone ref loads it into an ordinary
@@ -78,7 +78,7 @@ def pretrain(output_dir: str) -> str:
     loader = build_dataloader(dataset, task=algo, batch_size=BATCH_SIZE, shuffle=True)   # multiview collate
 
     optimizer = Optimizer.create("adamw", model, lr=1e-3)
-    hooks = algo.hooks() + [CheckpointHook(output_dir, save_every=PRETRAIN_ITERS - 1)]
+    hooks = [CheckpointHook(output_dir, save_every=PRETRAIN_ITERS)]
     trainer = Trainer(model, algo, optimizer, hooks=hooks, device="cpu")
     trainer.train(loader, max_iter=PRETRAIN_ITERS)
     print(f"[pretrain] {PRETRAIN_ITERS} BYOL steps, final loss {trainer.storage.latest()['total_loss']:.4f}, "

@@ -36,4 +36,4 @@ class ResumeHook(Hook):
             self.logger.info(f"No checkpoints found in {self.checkpointer.output_dir}. Starting training from scratch.")
             return
         self.checkpointer.load(state, path)
-        self.logger.info(f"Resumed training from checkpoint: {path} at iteration {state.iter}")
+        self.logger.info(f"Resumed training from checkpoint: {path} after {state.step} steps")

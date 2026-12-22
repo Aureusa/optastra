@@ -13,9 +13,7 @@ def test_defaults_of_a_minimal_algorithm():
     with pytest.raises(NotImplementedError, match="_Minimal"):
         algo.build_model()
     assert algo.state_dict() == {} and algo.load_state_dict({}) is None and algo.compute_metrics(None, None) == {}
-    [hook] = algo.hooks()
-    hook.after_step(None)           # stateless: nothing to update
-    assert hook.state_dict() == {}
+    assert algo.after_optimizer_step(None) is None      # stateless: nothing to update
 
 
 def test_batches_need_enough_views():

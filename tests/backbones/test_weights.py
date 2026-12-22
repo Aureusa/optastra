@@ -26,7 +26,7 @@ def _pretrain_byol(output_dir) -> tuple[torch.nn.Module, str]:
     model = algo.build_model()
     trainer = Trainer(
         model, algo, Optimizer.create("sgd", model, lr=0.1),
-        hooks=algo.hooks() + [CheckpointHook(str(output_dir), save_every=1)], device="cpu",
+        hooks=[CheckpointHook(str(output_dir), save_every=1)], device="cpu",
     )
     loader = [{"views": [torch.randn(4, 3, 32, 32), torch.randn(4, 3, 32, 32)]} for _ in range(2)]
     with warnings.catch_warnings():
@@ -37,7 +37,7 @@ def _pretrain_byol(output_dir) -> tuple[torch.nn.Module, str]:
 
 def test_byol_pretrain_export_and_finetune_carry_the_online_backbone(tmp_path):
     model, ckpt = _pretrain_byol(tmp_path)
-    assert ckpt is not None and ckpt.endswith("ckpt_1.pt")
+    assert ckpt is not None and ckpt.endswith("ckpt_2.pt")
 
     # Freshly built backbones differ from the pretrained one...
     fresh = Backbone.create("resnet18")

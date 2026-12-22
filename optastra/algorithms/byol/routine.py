@@ -47,10 +47,10 @@ class BYOLTask(Algorithm):
 
         algo = Algorithm.create("byol", backbone="resnet18")
         model = algo.build_model()
-        trainer = Trainer(model, algo, optimizer, hooks=algo.hooks())
+        trainer = Trainer(model, algo, optimizer)
 
-    `algo.hooks()` is required: it runs the target EMA update after every
-    optimizer step and checkpoints the momentum schedule's step counter.
+    The Trainer runs the target EMA update after every optimizer step, and the
+    momentum schedule's step counter is part of every checkpoint.
     """
     min_views = 2
     collate = "multiview"

@@ -8,20 +8,39 @@ from ..state import TrainerState
 
 class CheckpointHook(Hook):
     """
-    Saves a resumable checkpoint every `save_every` iterations (0 = never).
+    Saves a resumable checkpoint after every `save_every` optimizer steps and
+    after the last one (0 = never). `ckpt_<N>.pt` holds exactly N steps, so with
+    `save_every` = batches per epoch, resuming starts at an epoch boundary.
+    `keep_last` deletes all but the newest N of them (None keeps all).
     File naming and format are owned by the Checkpointer.
     """
     main_process_only = True  # writes files / prints: rank 0 only in multi-process runs
     priority = 100  # after SchedulerHook/EvalHook/etc., so their state for this iter is saved
 
-    def __init__(self, checkpointer: Checkpointer | str, save_every: int = 500):
+    def __init__(self, checkpointer: Checkpointer | str, save_every: int = 500, keep_last: int | None = None):
+        if keep_last is not None and keep_last < 1:
+            raise ValueError(f"keep_last must be at least 1, or None to keep all checkpoints, got {keep_last}.")
         self.checkpointer = Checkpointer.resolve(checkpointer)
         self.save_every = save_every
+        self.keep_last = keep_last
+        self._saved_step = 0
+
+    def before_train(self, state: TrainerState) -> None:
+        self._saved_step = state.start_iter     # a resumed run needs no new file until it has trained
 
     def after_step(self, state: TrainerState) -> None:
-        if self.save_every <= 0 or state.iter == 0 or state.iter % self.save_every != 0:
-            return
-        self.checkpointer.save(state, self.checkpointer.periodic_name(state.iter))
+        if self.save_every > 0 and state.step % self.save_every == 0:
+            self._save(state)
+
+    def after_train(self, state: TrainerState) -> None:
+        if self.save_every > 0 and state.step != self._saved_step:
+            self._save(state)
+
+    def _save(self, state: TrainerState) -> None:
+        self.checkpointer.save(state, self.checkpointer.periodic_name(state.step))
+        self._saved_step = state.step
+        if self.keep_last is not None:
+            self.checkpointer.prune(self.keep_last)
 
 
 class BestCheckpointHook(Hook):

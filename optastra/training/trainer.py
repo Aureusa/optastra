@@ -94,7 +94,7 @@ class Trainer:
             for each of grad_accum_steps micro-batches:
                 [after_epoch, epoch += 1, before_epoch]   # only when the loader ran out
                 before_step                       # state.current_batch / state.micro_step set
-            (optimizer step)
+            (optimizer step, then task.after_optimizer_step)
             after_step                            # once per optimizer step
         after_train
 
@@ -250,6 +250,9 @@ class Trainer:
                 break
             self.state.iter = self.storage.iter = it
             data_iter = self._train_step(data_iter, dataloader)
+            self.state.step = it + 1
+            # EMA teachers, schedules, ... before any hook reads, evaluates or saves the model.
+            getattr(self.state.task, "after_optimizer_step", lambda state: None)(self.state)
             self._run_hooks("after_step")
 
         self._run_hooks("after_train")
@@ -388,7 +391,7 @@ class Trainer:
                 f"{type(evaluator).__name__} has no sync() method, which distributed evaluation needs to "
                 "combine the processes' results -- see the Evaluator protocol in optastra/tasks/base.py."
             )
-        was_training = state.model.training
+        was_training = {module: module.training for module in state.model.modules()}   # a frozen part may be in eval mode
         train_output = state.last_output
         state.model.eval()
         storage.reset_eval()
@@ -435,4 +438,5 @@ class Trainer:
         finally:
             self._run_hooks("after_eval")
             state.last_output = train_output
-            state.model.train(was_training)
+            for module, training in was_training.items():
+                module.training = training

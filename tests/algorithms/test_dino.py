@@ -37,7 +37,7 @@ def _train(trainer, loader, max_iter):
 
 
 def _trainer(algo, model, **kwargs) -> Trainer:
-    return Trainer(model, algo, Optimizer.create("adamw", model, lr=1e-3), hooks=algo.hooks(), device="cpu", **kwargs)
+    return Trainer(model, algo, Optimizer.create("adamw", model, lr=1e-3), device="cpu", **kwargs)
 
 
 def _snapshot(module):
@@ -345,7 +345,7 @@ def test_training_matches_a_standalone_implementation():
 
     trainable = [p for p in model.parameters() if p.requires_grad]
     trainer = Trainer(model, algo, torch.optim.AdamW(trainable, lr=lr, weight_decay=0.0),
-                      hooks=algo.hooks() + [Record()], device="cpu")
+                      hooks=[Record()], device="cpu")
     _train(trainer, loader, steps)
     assert losses == pytest.approx(expected, abs=1e-4)
     torch.testing.assert_close(model.student_head.prototypes, student.last, atol=1e-4, rtol=1e-3)

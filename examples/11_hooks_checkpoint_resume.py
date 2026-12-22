@@ -37,7 +37,7 @@ from optastra.training.state import TrainerState
 
 NUM_SAMPLES, BATCH_SIZE = 64, 16   # 4 iterations per epoch
 MAX_ITER = 16
-SAVE_EVERY = 7                     # iteration 7 is the last one of epoch 1 -> an epoch-boundary checkpoint
+SAVE_EVERY = 8                     # two epochs -> an epoch-boundary checkpoint
 
 
 # --- 1. Custom hooks -------------------------------------------------------
@@ -51,17 +51,20 @@ class ThroughputHook(Hook):
         state.storage.put_scalar("samples_per_sec", batch_size / state.storage.latest()["iter_time"])
 
 
-class SimulatedCrashHook(Hook):
-    """Stops training after `stop_after` -- stands in for a preempted / killed job.
-    The Trainer only sees `state.should_stop`; it never knows why."""
+class SimulatedCrash(Exception):
+    pass
 
-    def __init__(self, stop_after: int):
-        self.stop_after = stop_after
+
+class SimulatedCrashHook(Hook):
+    """Raises after `steps` optimizer steps -- stands in for a preempted / killed job.
+    (To end a run normally, a hook sets `state.should_stop = True` instead.)"""
+
+    def __init__(self, steps: int):
+        self.steps = steps
 
     def after_step(self, state: TrainerState) -> None:
-        if state.iter == self.stop_after:
-            print(f"  !! simulated crash after iteration {state.iter}")
-            state.should_stop = True
+        if state.step == self.steps:
+            raise SimulatedCrash(f"after {state.step} steps")
 
 
 # --- Setup shared by every run ---------------------------------------------
@@ -99,16 +102,19 @@ def main() -> None:
         reference.train(loader, max_iter=MAX_ITER)
         print(f"reference run: {MAX_ITER} iterations, final loss {reference.storage.latest()['total_loss']:.4f}")
 
-        # --- 2a. Same run, killed after the checkpoint at iteration 7 -------
+        # --- 2a. Same run, killed after the checkpoint at step 8 ------------
         run_dir = os.path.join(root, "run")
         log_dir = os.path.join(run_dir, "logs")
         crashed, loader, _ = make_trainer([
             CheckpointHook(run_dir, save_every=SAVE_EVERY),
-            SimulatedCrashHook(stop_after=SAVE_EVERY + 2),   # dies 2 iterations after the checkpoint
+            SimulatedCrashHook(SAVE_EVERY + 2),   # dies 2 steps after the checkpoint
             ThroughputHook(),
             JSONWriterHook(log_dir, log_every=1),
         ], seed=0)
-        crashed.train(loader, max_iter=MAX_ITER)
+        try:
+            crashed.train(loader, max_iter=MAX_ITER)
+        except SimulatedCrash as crash:
+            print(f"  !! simulated crash {crash}")
         print(f"  checkpoints on disk: {sorted(os.listdir(run_dir))}")
 
         # --- 2b. A fresh process would do exactly this: new objects (even a
@@ -135,7 +141,7 @@ def main() -> None:
         train_records = [r for r in records if r["phase"] == "train"]
         summary = next(r for r in records if r["phase"] == "eval_summary")
         print(f"metrics.jsonl: {len(records)} records; train iterations logged: {[r['iter'] for r in train_records]}")
-        print(f"  (8 and 9 appear twice: logged by the crashed run, then redone after resuming from iteration 7)")
+        print(f"  (8 appears twice: logged by the crashed run, then redone after resuming from step 8)")
         print(f"  a train record's scalars: {sorted(train_records[-1]['scalars'])}")
         print(f"  eval summary: { {k: round(v, 4) for k, v in summary['metrics'].items()} }")
         print("  (eval runs in eval mode with BatchNorm running statistics, which barely warm up in 16 steps --"

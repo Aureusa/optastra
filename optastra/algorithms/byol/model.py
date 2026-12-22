@@ -15,7 +15,7 @@ class BYOLModel(nn.Module):
     match exactly, then detached from autograd.
 
     The target is moved towards the online network by `update_target(m)`,
-    which BYOLTask calls after every optimizer step (see Algorithm.hooks())."""
+    which BYOLTask calls after every optimizer step (see Task.after_optimizer_step)."""
 
     def __init__(self, backbone: Backbone, neck: Neck | None, projector: nn.Module, predictor: nn.Module):
         super().__init__()

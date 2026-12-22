@@ -18,7 +18,7 @@ class DINOModel(nn.Module):
     """
     Student: backbone + neck + head, trained by backprop on every view.
     Teacher: a copy that sees only the global views and follows the student as an EMA
-    (`update_teacher(m)`, called after every optimizer step -- see Algorithm.hooks()).
+    (`update_teacher(m)`, called after every optimizer step -- see Task.after_optimizer_step).
 
     With a `masker`, the student additionally sees its global views with some patches
     replaced by `mask_token`, and predicts the teacher's output for the hidden patches.

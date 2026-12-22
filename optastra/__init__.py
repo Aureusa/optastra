@@ -27,7 +27,9 @@ from .core.experiment import ExperimentConfig
 from .core.build import (
     build_experiment_from_config,
     build_sequential_model,
+    SequentialModel,
 )
+from .core.seed import seed_everything
 from .core.describe import resolve_experiment, print_experiment, count_parameters
 
 from .backbones import Backbone
@@ -60,6 +62,8 @@ __all__ = [
     "ExperimentConfig",
     "build_experiment_from_config",
     "build_sequential_model",
+    "SequentialModel",
+    "seed_everything",
     "resolve_experiment",
     "print_experiment",
     "count_parameters",

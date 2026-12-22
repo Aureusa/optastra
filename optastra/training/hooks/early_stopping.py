@@ -22,6 +22,7 @@ class EarlyStoppingHook(Hook):
         self.tracker = resolve_tracker(tracker, metric, mode)
         self.patience = patience
         self.bad_evals = 0
+        self._judged_iter: int | None = None
         self.logger = logging.getLogger("optastra.train")
         self.logger.setLevel(logging.INFO)
         self.logger.propagate = True
@@ -43,6 +44,9 @@ class EarlyStoppingHook(Hook):
         improved = self.tracker.update(state)
         if improved is None:
             return  # metric not written this eval call -- tracker already warned
+        if state.iter == self._judged_iter:
+            return  # another evaluation of the same weights: patience counts training periods
+        self._judged_iter = state.iter
         self.bad_evals = 0 if improved else self.bad_evals + 1
         self._condition_met(state)
 
@@ -52,10 +56,11 @@ class EarlyStoppingHook(Hook):
             state.should_stop = True
 
     def state_dict(self) -> dict:
-        return {"tracker": self.tracker.state_dict(), "bad_evals": self.bad_evals}
+        return {"tracker": self.tracker.state_dict(), "bad_evals": self.bad_evals, "judged_iter": self._judged_iter}
 
     def load_state_dict(self, state: dict) -> None:
         # Checkpoints written before the tracker refactor stored "best" at the top level.
         self.tracker.load_state_dict(state["tracker"] if "tracker" in state else {"best": state["best"]})
         self.bad_evals = state["bad_evals"]
+        self._judged_iter = state.get("judged_iter")
         self.logger.info(f"EarlyStoppingHook state loaded: best={self.tracker.best}, bad_evals={self.bad_evals}.")

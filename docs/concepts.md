@@ -46,16 +46,17 @@ downstream model through `Backbone.create(name, weights=...)`:
 ```python
 algo = Algorithm.create("byol", backbone="resnet50")   # or ("vit_small", {...})
 model = algo.build_model()
-trainer = Trainer(model, algo, optimizer, hooks=algo.hooks() + [CheckpointHook("runs/byol")])
+trainer = Trainer(model, algo, optimizer, hooks=[CheckpointHook("runs/byol")])
 # multi-view data: Transform pipeline wrapped in MultiViewTransform(pipeline, n_views=2)
 
 export_backbone("runs/byol/ckpt_1000.pt", "byol_r50.pt")   # optional, strips the prefix
 clf = build_sequential_model(("resnet50", {"weights": "byol_r50.pt"}), ["global_avg_pool"], head)
 ```
 
-`algo.hooks()` must be passed to the Trainer: it runs
-`algo.after_optimizer_step(state)` after every step (BYOL's EMA target
-update) and stores the algorithm's schedule state in checkpoints.
+After every optimizer step, and before any hook, the Trainer calls
+`task.after_optimizer_step(state)`: that is where BYOL's EMA target update
+lives. `task.state_dict()` (its schedule's step counter) is part of every
+checkpoint. Both do nothing for tasks without such state.
 
 ## Decoders and set prediction
 
@@ -290,14 +291,20 @@ windows. `EvalHook` only decides *when* `evaluate()` runs.
 
 `Checkpointer` saves model (without `torch.compile`'s `_orig_mod.`
 prefix, so checkpoints load into compiled and uncompiled models),
-optimizer, iteration / epoch, every hook's `state_dict()`, and the
-Python / torch RNG states, all of which `ResumeHook` restores.
+optimizer, iteration / epoch, the task's and every hook's `state_dict()`,
+and the Python / torch RNG states, all of which `ResumeHook` restores.
+`CheckpointHook(dir, save_every=N, keep_last=K)` writes `ckpt_<steps>.pt`
+after every N completed steps and after the last one, and keeps the newest K.
+`state.step` counts completed steps (`state.iter` is the 0-based index of the
+current one): use `state.step % N == 0` in a hook that acts every N steps.
 
 ### Optimizers and schedulers
 
 `Optimizer.create(name, model, param_groups=ParamGroupConfig(...), **cfg)`
 builds param groups carrying the config's `lr` and `weight_decay`; biases,
 norm parameters and `pos_embed` / `cls_token`-style parameters get
-`weight_decay=0`, and `lr_multipliers` scale the LR per module prefix.
+`weight_decay=0`, and `lr_multipliers={"backbone": 0.1}` (also accepted directly by
+`Optimizer.create`) scales the LR per module; a name that matches nothing
+raises.
 `Scheduler.create("warmup_cosine", optimizer, total_steps=max_iter, ...)`
 requires `total_steps`; step it with `SchedulerHook`.

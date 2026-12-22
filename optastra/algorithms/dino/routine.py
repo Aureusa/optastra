@@ -79,15 +79,15 @@ class DINOTask(Algorithm):
 
         algo = Algorithm.create("dino", backbone="convnext_tiny", freeze_prototypes_steps=500)
         model = algo.build_model()
-        trainer = Trainer(model, algo, optimizer, hooks=algo.hooks())
+        trainer = Trainer(model, algo, optimizer)
 
     Two optional terms: the masked-patch loss of iBOT (Zhou et al., 2022) for token backbones
     (`patch_loss_weight`; the "ibot" preset turns it on) and DINOv2's KoLeo regulariser
     (`koleo_weight`).
 
     The views come from the data pipeline, global ones first (see MultiViewTransform and
-    ViewGroup). `algo.hooks()` is required: it updates the teacher after every optimizer
-    step and checkpoints the step counter behind the schedules.
+    ViewGroup). The Trainer updates the teacher after every optimizer step, and the
+    step counter behind the schedules is part of every checkpoint.
     """
     collate = "multiview"
 

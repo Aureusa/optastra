@@ -60,7 +60,7 @@ def pretrain(name: str, **config) -> None:
     )
     optimizer = Optimizer.create("adamw", model, lr=1e-3, weight_decay=0.04)
     scheduler = Scheduler.create("warmup_cosine", optimizer, total_steps=STEPS, warmup_steps=STEPS_PER_EPOCH)
-    hooks = algo.hooks() + [SchedulerHook(scheduler), WeightDecayScheduleHook(0.04, 0.4)]
+    hooks = [SchedulerHook(scheduler), WeightDecayScheduleHook(0.04, 0.4)]
     trainer = Trainer(model, algo, optimizer, hooks=hooks, clip_grad_norm=3.0, device="cpu")
     trainer.train(loader, max_iter=STEPS)
 

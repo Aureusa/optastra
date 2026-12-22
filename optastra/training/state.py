@@ -17,7 +17,8 @@ class TrainerState:
     device: torch.device
     current_batch: dict[str, Any] = field(default_factory=dict)
     hooks: list[Any] = field(default_factory=list)
-    iter: int = 0           # optimizer steps (one iter may consume several micro-batches)
+    iter: int = 0           # index of the current optimizer step, from 0 (one may consume several micro-batches)
+    step: int = 0           # optimizer steps completed; iter + 1 by the time after_step hooks run
     start_iter: int = 0     # first iter train() runs; advanced by ResumeHook via Checkpointer.load
     micro_step: int = 0     # index of state.current_batch within the current iter (grad accumulation)
     epoch: int = 0

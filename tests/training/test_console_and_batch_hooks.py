@@ -19,8 +19,9 @@ from optastra.transforms import BatchTransform
 
 
 @pytest.fixture
-def log():
+def log(monkeypatch):
     """Messages of the optastra.train logger, whatever setup_logging() did to the tree before."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)      # the printer adds max_mem on GPU machines
     messages = []
     handler = logging.Handler()
     handler.emit = lambda record: messages.append(record.getMessage())

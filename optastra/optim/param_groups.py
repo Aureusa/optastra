@@ -20,18 +20,41 @@ class ParamGroupConfig:
     # Parameter names (dotted components) excluded from weight decay,
     # independently of `no_decay_norm_and_bias`. Pass () to disable.
     no_decay_names: tuple[str, ...] = DEFAULT_NO_DECAY_NAMES
-    # module-path prefix -> LR multiplier, e.g. {"backbone": 0.1}. Longest
-    # matching prefix wins, so {"backbone": 0.1, "backbone.stem": 0.01} is
-    # unambiguous rather than depending on dict iteration order.
+    # module path -> LR multiplier, e.g. {"backbone": 0.1}. Whole names only:
+    # "head" does not match "head2". The longest matching path wins, so
+    # {"backbone": 0.1, "backbone.stem": 0.01} does not depend on dict order.
+    # A path that matches no parameter raises.
     lr_multipliers: dict[str, float] = field(default_factory=dict)
 
 
+def _matches(name: str, path: str) -> bool:
+    return name == path or name.startswith(path + ".")
+
+
+def _resolve_lr_multipliers(model: nn.Module, lr_multipliers: dict[str, float]) -> dict[str, float]:
+    """The multipliers keyed by the paths `named_parameters()` uses. An attribute
+    that is an alias of a submodule works too: `SequentialModel.backbone` is "0"."""
+    module_names = {id(m): name for name, m in model.named_modules()}
+    param_names = [name for name, _ in model.named_parameters()]
+    resolved = {}
+    for key, multiplier in lr_multipliers.items():
+        path = key.removesuffix(".")
+        if not any(_matches(name, path) for name in param_names):
+            target = model
+            for part in path.split("."):
+                target = getattr(target, part, None)
+            path = module_names.get(id(target), path)
+        if not any(_matches(name, path) for name in param_names):
+            parts = [name for name, _ in model.named_children()]
+            parts += [alias for alias in ("backbone", "head") if alias not in parts and hasattr(model, alias)]
+            raise ValueError(f"lr_multipliers: {key!r} matches no parameter of the model. Its parts are: {', '.join(parts)}.")
+        resolved[path] = multiplier
+    return resolved
+
+
 def _multiplier_for(name: str, lr_multipliers: dict[str, float]) -> float:
-    matches = [prefix for prefix in lr_multipliers if name.startswith(prefix)]
-    if not matches:
-        return 1.0
-    longest = max(matches, key=len)
-    return lr_multipliers[longest]
+    matches = [path for path in lr_multipliers if _matches(name, path)]
+    return lr_multipliers[max(matches, key=len)] if matches else 1.0
 
 
 def _is_no_decay(name: str, param: nn.Parameter, cfg: ParamGroupConfig, norm_param_ids: set[int]) -> bool:
@@ -62,12 +85,13 @@ def build_param_groups(
         id(p) for m in model.modules() if isinstance(m, NORM_MODULES) for p in m.parameters()
     }
 
+    lr_multipliers = _resolve_lr_multipliers(model, cfg.lr_multipliers)
     buckets: dict[tuple[float, bool], list[nn.Parameter]] = {}
     for name, param in model.named_parameters():
         if not param.requires_grad:
             continue
         no_decay = _is_no_decay(name, param, cfg, norm_param_ids)
-        mult = _multiplier_for(name, cfg.lr_multipliers)
+        mult = _multiplier_for(name, lr_multipliers)
         buckets.setdefault((mult, no_decay), []).append(param)
 
     groups = []

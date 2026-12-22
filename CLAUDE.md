@@ -126,7 +126,7 @@ Neck.create("fpn", backbone.out_spec, out_channels=128)   # SpecFactory: entrypo
 | `Task` | `tasks/` | Factory | plain object, not an `nn.Module` |
 | `Algorithm` | `algorithms/` | Factory | SSL method: a `Task` subclass with its own registry |
 | `PatchMasker` (`patch_masker`) | `algorithms/masking.py` | Factory | callable `(batch_size, grid) -> (B, N)` bool mask, for `ibot` |
-| `Optimizer` | `optim/` | custom `create(name, model, *, param_groups=ParamGroupConfig(), **cfg)` | a real `torch.optim` optimizer |
+| `Optimizer` | `optim/` | custom `create(name, model, *, param_groups=None, lr_multipliers=None, **cfg)` | a real `torch.optim` optimizer |
 | `Scheduler` | `optim/` | custom `create(name, optimizer, **cfg)` | a real `LRScheduler` |
 | `Transform`, `BatchTransform` | `transforms/` | Factory | callable on a `Sample` / on a collated batch |
 | `CollateFn` (`collate`) | `data/collate.py` | custom, no config | the function itself |
@@ -210,7 +210,10 @@ contain autocast, device or DDP code. Compute precision-sensitive losses in `.fl
   the latest checkpoint in `output_dir`). Add `SchedulerHook`, `EvalHook` and early stopping yourself.
 - Share one `BestMetricTracker` between `BestCheckpointHook` and `EarlyStoppingHook`. Their
   `metric=` / `mode=` arguments are slated for removal (`training/hooks/TODO.md`).
-- SSL runs must pass `algo.hooks()` to the Trainer, or the BYOL target / DINO teacher never updates.
+- The Trainer calls `task.after_optimizer_step(state)` before the `after_step` hooks (BYOL target, DINO teacher), and
+  checkpoints hold `task.state_dict()`. No wiring is needed for SSL runs.
+- `state.iter` is the 0-based index of the current step; `state.step` counts completed steps. Hooks that act every N steps
+  test `state.step % N == 0`. `ckpt_<N>.pt` holds exactly N steps, and one is always written after the last step.
 - No hook runs between backward and `optimizer.step()`. To freeze a parameter for some steps, give it a zero
   gradient in the forward pass (`DINOHead`, `freeze_prototypes`); a missing gradient breaks DDP. Also drop its
   optimizer state while frozen, as `DINOTask` does: Adam counts the zero-gradient steps.

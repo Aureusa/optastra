@@ -1,6 +1,7 @@
 from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Iterable
+import logging
 import os
 import random
 import re
@@ -13,6 +14,12 @@ from ..core.distributed import is_main_process
 
 __all__ = ["Checkpointer"]
 
+logger = logging.getLogger("optastra.train")
+
+
+def _values(lrs: dict) -> str:
+    return ", ".join(f"{v:g}" for v in sorted(set(lrs.values())))
+
 
 class Checkpointer:
     """Owns the on-disk checkpoint format: file naming, what goes into a
@@ -21,7 +28,7 @@ class Checkpointer:
     and delegate the *how* here, so no hook hardcodes a filename pattern.
 
     Naming:
-      periodic: `{prefix}_{iter}.pt`          -- the only files latest() considers
+      periodic: `{prefix}_{step}.pt`          -- after `step` optimizer steps; the only files latest() considers
       best:     `{prefix}_best_{metric}.pt`   -- never picked up as a resume point
 
     Model weights are always stored as the *uncompiled* module's state_dict
@@ -30,6 +37,9 @@ class Checkpointer:
     states are saved too and restored on load, so a resumed run draws the
     same random numbers (dropout, augmentation in the main process) as an
     uninterrupted one.
+
+    The task's own per-step state (`task.state_dict()`, e.g. the momentum schedule
+    of an SSL algorithm) is part of every checkpoint.
     """
 
     def __init__(self, output_dir: str, prefix: str = "ckpt"):
@@ -43,8 +53,8 @@ class Checkpointer:
         either (same idea as resolve_spec for FeatureSpec)."""
         return checkpointer if isinstance(checkpointer, Checkpointer) else cls(checkpointer)
 
-    def periodic_name(self, iter: int) -> str:
-        return f"{self.prefix}_{iter}.pt"
+    def periodic_name(self, step: int) -> str:
+        return f"{self.prefix}_{step}.pt"
 
     def best_name(self, metric: str) -> str:
         return f"{self.prefix}_best_{metric}.pt"
@@ -53,15 +63,25 @@ class Checkpointer:
         return os.path.join(self.output_dir, name)
 
     def latest(self) -> str | None:
-        """Path of the highest-iteration periodic checkpoint, or None."""
+        """Path of the periodic checkpoint with the most steps, or None."""
+        found = self.periodic()
+        return found[-1] if found else None
+
+    def periodic(self) -> list[str]:
+        """Paths of all periodic checkpoints, oldest first."""
         if not os.path.isdir(self.output_dir):
-            return None
+            return []
         found = [
             (int(m.group(1)), f)
             for f in os.listdir(self.output_dir)
             if (m := self._periodic_re.match(f))
         ]
-        return self.path(max(found)[1]) if found else None
+        return [self.path(f) for _, f in sorted(found)]
+
+    def prune(self, keep_last: int) -> None:
+        """Delete all but the `keep_last` newest periodic checkpoints. Best checkpoints are never touched."""
+        for path in self.periodic()[:-keep_last]:
+            os.remove(path)
 
     def save(self, state: TrainerState, name: str, extra: dict[str, Any] | None = None) -> str:
         path = self.path(name)
@@ -81,6 +101,7 @@ class Checkpointer:
                 {"name": type(hook).__name__, "state": hook.state_dict() if hasattr(hook, "state_dict") else {}}
                 for hook in state.hooks
             ],
+            "task": state.task.state_dict() if hasattr(state.task, "state_dict") else {},
             "rng": self._rng_state(),
             "extra": extra or {},
         }, tmp_path)
@@ -92,8 +113,21 @@ class Checkpointer:
     def load(self, state: TrainerState, path: str) -> dict[str, Any]:
         checkpoint = torch.load(path, map_location="cpu")
         self.load_model_state_dict(state.model, checkpoint["model"])
+        requested = self._base_lrs(state.optimizer.param_groups)
         state.optimizer.load_state_dict(checkpoint["optimizer"])
+        restored = self._base_lrs(state.optimizer.param_groups)
+        if set(requested) == set(restored) and requested != restored:
+            logger.warning(
+                f"The run asks for learning rate(s) {_values(requested)}, but {path} was written with {_values(restored)}, "
+                "which the resumed run keeps using. Start in a new output directory to train with the new value."
+            )
+        if hasattr(state.task, "load_state_dict"):
+            if "task" in checkpoint:
+                state.task.load_state_dict(checkpoint["task"])
+            elif state.task.state_dict():
+                logger.warning(f"{path} holds no state for {type(state.task).__name__}: its per-step schedule restarts from step 0.")
         state.iter = checkpoint["iter"]
+        state.step = checkpoint["iter"] + 1
         # Checkpoints are written after step `iter` completed -- continue with the next one.
         state.start_iter = checkpoint["iter"] + 1
         state.epoch = checkpoint.get("epoch", state.epoch)
@@ -102,6 +136,13 @@ class Checkpointer:
         if "rng" in checkpoint:
             self._set_rng_state(checkpoint["rng"])
         return checkpoint
+
+    @staticmethod
+    def _base_lrs(param_groups: list[dict]) -> dict[tuple[int, str], float]:
+        """The configured learning rate per group: with a scheduler that is
+        `initial_lr`, since `lr` moves. Keyed by which of the two it is, so
+        they are never compared with each other."""
+        return {(i, key): g[key] for i, g in enumerate(param_groups) for key in ["initial_lr" if "initial_lr" in g else "lr"]}
 
     _COMPILE_PREFIX = "_orig_mod."
 

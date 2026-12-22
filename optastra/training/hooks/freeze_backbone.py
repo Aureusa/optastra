@@ -17,9 +17,9 @@ class FreezeBackboneHook(Hook):
             BYOL): BatchNorm then normalises with, and no longer updates, its
             pretrained running statistics, and dropout / stochastic depth inside the
             backbone are off. ``requires_grad=False`` alone does not stop BatchNorm's
-            running statistics from adapting to the new data in train mode. The
-            Trainer puts the model back in train mode after every evaluation, so
-            eval mode is re-applied before every step. Pass ``eval_mode=False`` for
+            running statistics from adapting to the new data in train mode. Eval
+            mode is re-applied before every step, in case something called
+            ``model.train()``. Pass ``eval_mode=False`` for
             the old behaviour (frozen weights, BatchNorm statistics still updating).
         """
         self.freeze = freeze
@@ -45,7 +45,7 @@ class FreezeBackboneHook(Hook):
         self._apply_eval_mode()
 
     def before_step(self, state):
-        # model.train() (e.g. after Trainer.evaluate) also switches the backbone back to train mode.
+        # model.train() also switches the backbone back to train mode.
         self._apply_eval_mode()
 
     def _apply_eval_mode(self) -> None:

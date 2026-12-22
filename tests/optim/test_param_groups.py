@@ -1,3 +1,4 @@
+import pytest
 import torch
 import torch.nn as nn
 
@@ -67,3 +68,29 @@ def test_build_param_groups_applies_longest_lr_prefix_match():
     assert lr[id(model.backbone[0].weight)] == 0.02 * 0.01   # backbone.0 wins over backbone
     assert lr[id(model.backbone[1].weight)] == 0.02 * 0.1
     assert lr[id(model.head[0].weight)] == 0.02 * 0.5
+
+
+def _lrs(model, multipliers):
+    return {round(g["lr"], 6): sum(p.numel() for p in g["params"])
+            for g in build_param_groups(model, ParamGroupConfig(no_decay_norm_and_bias=False, lr_multipliers=multipliers), base_lr=1.0)}
+
+
+def test_lr_multipliers_match_whole_module_names():
+    model = nn.ModuleDict({"head": nn.Linear(2, 1), "head2": nn.Linear(3, 1)})
+    assert _lrs(model, {"head": 0.5}) == {0.5: 3, 1.0: 4}
+    assert _lrs(model, {"head.": 0.5}) == {0.5: 3, 1.0: 4}
+    assert _lrs(model, {"head.weight": 0.5}) == {0.5: 2, 1.0: 5}
+
+
+def test_an_lr_multiplier_that_matches_nothing_is_an_error():
+    with pytest.raises(ValueError, match="backbon.*head"):
+        _lrs(nn.ModuleDict({"head": nn.Linear(2, 1)}), {"backbon": 0.1})
+
+
+def test_a_sequential_model_knows_its_backbone_and_head_by_name():
+    from optastra import build_sequential_model
+    model = build_sequential_model("resnet18", ["global_avg_pool"], "vanilla_regression_head")
+    count = lambda m: sum(p.numel() for p in m.parameters())
+    assert _lrs(model, {"backbone": 0.1, "head": 2.0}) == {0.1: count(model[0]), 2.0: count(model[-1])}
+    assert _lrs(model, {"0.": 0.1}) == {0.1: count(model[0]), 1.0: count(model[-1])}
+    assert next(iter(model.state_dict())).startswith("0.")      # checkpoint keys are unchanged

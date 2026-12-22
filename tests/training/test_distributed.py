@@ -212,12 +212,12 @@ def _side_effects_worker(rank: int, out_dir: str) -> None:
     reference = _run(os.path.join(out_dir, "reference"),
                      [JSONWriterHook(os.path.join(out_dir, "reference", "logs"), log_every=1)], max_iter=8)
 
-    # Interrupted after iteration 3 (the end of epoch 0, where the checkpoint is) ...
+    # Interrupted after epoch 0 (4 steps), where the checkpoint is ...
     run_dir = os.path.join(out_dir, "run")
-    _run(run_dir, [CheckpointHook(run_dir, save_every=3), _StopAfter(3)], max_iter=8)
+    _run(run_dir, [CheckpointHook(run_dir, save_every=4), _StopAfter(3)], max_iter=8)
     dist_utils.barrier()   # a restarted job would find the checkpoint on disk; here, wait for rank 0's write
     # ... and resumed by a fresh trainer on every rank.
-    resumed = _run(run_dir, [ResumeHook(run_dir), CheckpointHook(run_dir, save_every=3)], max_iter=8)
+    resumed = _run(run_dir, [ResumeHook(run_dir), CheckpointHook(run_dir, save_every=4)], max_iter=8)
 
     torch.save({"reference": reference.state_dict(), "resumed": resumed.state_dict()},
                os.path.join(out_dir, f"resume_rank{rank}.pt"))
@@ -231,7 +231,7 @@ def test_ddp_side_effects_happen_once_and_resume_is_exact(tmp_path):
         train_iters = [json.loads(line)["iter"] for line in f if '"train"' in line]
     assert train_iters == list(range(8))
 
-    assert sorted(os.listdir(tmp_path / "run")) == ["ckpt_3.pt", "ckpt_6.pt"]   # no stray .tmp files from racing writers
+    assert sorted(os.listdir(tmp_path / "run")) == ["ckpt_4.pt", "ckpt_8.pt"]   # no stray .tmp files from racing writers
 
     for rank in range(WORLD_SIZE):
         result = torch.load(tmp_path / f"resume_rank{rank}.pt")
@@ -262,7 +262,7 @@ def _train_dino(cfg: dict, shard: slice) -> dict:
     g = torch.Generator().manual_seed(1)
     loader = [{"views": [torch.randn(8, 3, s, s, generator=g)[shard] for s in (16, 16, 8)]} for _ in range(4)]
     torch.manual_seed(shard.start or 0)   # different masks on each rank
-    trainer = Trainer(model, algo, Optimizer.create("sgd", model, lr=0.1), hooks=algo.hooks(), device="cpu")
+    trainer = Trainer(model, algo, Optimizer.create("sgd", model, lr=0.1), device="cpu")
     trainer.train(loader, max_iter=4)
     return model.state_dict()
 

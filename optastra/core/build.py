@@ -1,4 +1,6 @@
 from __future__ import annotations
+from torch import nn
+
 from ..architectures.base import Architecture
 from ..backbones import Backbone
 from ..necks import Neck
@@ -17,12 +19,26 @@ def build_experiment_from_config(cfg: ExperimentConfig) -> dict:
     return {"model": model, "task": task, "optimizer": optimizer, "scheduler": scheduler}
 
 
+class SequentialModel(nn.Sequential):
+    """Backbone -> neck(s) -> head. Parameters keep the plain nn.Sequential names
+    ("0.", "1.", ...); `model.backbone` and `model.head` are the readable way in,
+    and `lr_multipliers={"backbone": 0.1}` understands them."""
+
+    @property
+    def backbone(self) -> nn.Module:
+        return self[0]
+
+    @property
+    def head(self) -> nn.Module:
+        return self[-1]
+
+
 def build_sequential_model(
         backbone: ComponentRef,
         necks: list[ComponentRef],
         head: ComponentRef,
         describe: bool = False,
-    ) -> Architecture:
+    ) -> SequentialModel:
     """
     Build a sequential model architecture from the given backbone, necks, and head.
     The model is structured as follows:
@@ -37,7 +53,6 @@ def build_sequential_model(
     :param head: ComponentRef for the head.
     :param describe: Whether to print the model description.
     """
-    from torch import nn
     backbone = coerce_to_ref(backbone)
     necks = [coerce_to_ref(neck) for neck in (necks or [])]
     head = coerce_to_ref(head)
@@ -50,7 +65,7 @@ def build_sequential_model(
         neck_modules.append(neck_module)
         out_spec = neck_module.out_spec
     head_module = Head.create(head.name, **head.overrides, in_spec=out_spec)
-    model = nn.Sequential(
+    model = SequentialModel(
         *([bb] + neck_modules + [head_module])
     )
     if describe:
