@@ -175,7 +175,7 @@ def test_byol_target_moves_without_any_extra_wiring(tmp_path):
         priority = 0        # even the first hook already sees the updated target
 
         def after_step(self, state):
-            seen.append((algo.step, state.storage.latest()["byol_momentum"]))
+            seen.append((algo.steps_done, state.storage.latest()["byol_momentum"]))
 
     trainer.register_hooks([Record(), CheckpointHook(str(tmp_path), 2)])
     with warnings.catch_warnings():
