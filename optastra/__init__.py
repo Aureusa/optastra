@@ -6,8 +6,8 @@ schedulers, proposal generators, region extractors, transforms) so that
 ``Backbone.create("resnet50")`` and friends work immediately -- no manual
 ``bootstrap()`` call required.
 
-See ``docs/getting-started.md`` for a walkthrough and ``docs/concepts.md``
-for how the Registry -> Factory -> ComponentRef pieces fit together.
+See ``docs/guide.md`` for how to use it and ``docs/extending.md`` for how
+the parts fit together.
 """
 from __future__ import annotations
 

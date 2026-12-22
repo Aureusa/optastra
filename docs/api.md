@@ -1,6 +1,6 @@
 # API Reference
 
-Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io/).
+Every module, from its docstrings.
 
 ## Core
 
@@ -35,13 +35,21 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ## Necks
 
 ::: optastra.necks.base
+::: optastra.necks.detr_encoder
 ::: optastra.necks.fpn
 ::: optastra.necks.pool
+
+## Decoders
+
+::: optastra.decoders.base
+::: optastra.decoders.keys
+::: optastra.decoders.query_decoder
 
 ## Heads
 
 ::: optastra.heads.base
 ::: optastra.heads.classification
+::: optastra.heads.detr
 ::: optastra.heads.mask
 ::: optastra.heads.regression
 ::: optastra.heads.roi_head
@@ -53,7 +61,13 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.tasks.classification
 ::: optastra.tasks.criterion_based
 ::: optastra.tasks.detection
+::: optastra.tasks.point_detection
 ::: optastra.tasks.regression
+
+## Losses
+
+::: optastra.losses.functional
+::: optastra.losses.self_distillation
 
 ## Algorithms
 
@@ -74,6 +88,7 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ## Architectures
 
 ::: optastra.architectures.base
+::: optastra.architectures.detr
 ::: optastra.architectures.fast_rcnn
 ::: optastra.architectures.faster_rcnn
 ::: optastra.architectures.masked_rcnn
@@ -88,12 +103,15 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.detection.keys
 ::: optastra.detection.base_criterion
 ::: optastra.detection.criteria.rcnn
+::: optastra.detection.criteria.set_prediction
 ::: optastra.detection.base_matcher
 ::: optastra.detection.matching.iou_matcher
+::: optastra.detection.matching.hungarian
 ::: optastra.detection.base_sampler
 ::: optastra.detection.sampling.balanced_sampler
 ::: optastra.detection.base_postprocessor
 ::: optastra.detection.postprocessing.rcnn_postprocessor
+::: optastra.detection.postprocessing.set_prediction
 ::: optastra.nn.blocks.geometry.boxes
 
 ## Optimization
@@ -105,6 +123,7 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ::: optastra.optim.sgd
 ::: optastra.optim.param_groups
 ::: optastra.optim.scheduler_base
+::: optastra.optim.schedules
 ::: optastra.optim.warmup_constant
 ::: optastra.optim.warmup_cosine
 

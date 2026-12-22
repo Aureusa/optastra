@@ -19,7 +19,7 @@ Everything is shrunk (64-wide transformer, 1-2 layers) so it runs on CPU in
 well under a minute; the presets' defaults are the paper-sized models.
 
 Run with:
-    python examples/14_detr.py
+    python examples/07_detr.py
 """
 import torch
 from torch.utils.data import Dataset

@@ -4,10 +4,10 @@ early stopping, logs and resuming. Toy-sized, with synthetic data, so it runs
 on a CPU in a few seconds; a real script has the same shape.
 
 `fit` only puts existing parts together. To wire a `Trainer` and hooks
-yourself, see examples 11 (custom hooks, resuming) and 13 (multi-GPU).
+yourself, see "Using the Trainer directly" in docs/extending.md.
 
 Run with:
-    python examples/05_full_training_pipeline.py
+    python examples/01_train_classifier.py
 """
 import os
 import shutil

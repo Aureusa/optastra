@@ -16,7 +16,7 @@ What it shows:
        with the final boxes / scores / labels after NMS.
 
 Run with:
-    python examples/07_object_detection.py
+    python examples/06_object_detection.py
 """
 import torch
 from torch.utils.data import Dataset

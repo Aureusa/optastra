@@ -16,7 +16,7 @@ What it shows:
        a classification head on a spatial backbone without a pooling neck.
 
 Run with:
-    python examples/09_custom_backbone.py
+    python examples/05_custom_backbone.py
 """
 from dataclasses import dataclass, field
 

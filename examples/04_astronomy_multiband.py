@@ -15,15 +15,16 @@ like ugriz), float fluxes with values far above 1 (bright cores) and below
     4. Any backbone takes the band count as `in_channels`.
 
 Run with:
-    python examples/08_astronomy_multiband.py
+    python examples/04_astronomy_multiband.py
 """
 import math
+import tempfile
 from dataclasses import dataclass
 
 import torch
 from torch.utils.data import Dataset
 
-from optastra import Optimizer, Sample, Task, Trainer, Transform, build_dataloader, build_sequential_model
+from optastra import Sample, Task, Transform, build_dataloader, build_sequential_model, fit
 from optastra.transforms import Compose, seed_transforms
 
 BANDS = ("u", "g", "r", "i", "z")
@@ -31,7 +32,7 @@ CLASSES = ("point_source", "extended")
 SIZE = 48
 NUM_TRAIN, NUM_VAL = 128, 32
 BATCH_SIZE = 16
-MAX_ITER = 16
+EPOCHS = 2
 
 
 # --- 1. A domain-specific transform: per-band asinh stretch -----------------
@@ -57,9 +58,7 @@ class AsinhStretch(Transform):
         return sample
 
 
-@Transform.register(config=AsinhStretchConfig())
-def asinh_stretch(cfg: AsinhStretchConfig) -> AsinhStretch:
-    return AsinhStretch(cfg)
+Transform.register(AsinhStretch, config=AsinhStretchConfig(), name="asinh_stretch")
 
 
 # --- Synthetic survey cutouts ------------------------------------------------
@@ -109,18 +108,17 @@ def main() -> None:
     print(f"float fluxes  -> {sorted(set(to_float(Sample(image=fluxes)).image.flatten().tolist()))}  (unchanged)")
 
     # --- Augmentation on 5-band float data -------------------------------------
-    stretch = Transform.create("asinh_stretch")
     train_transform = Compose([
-        Transform.create("to_float"),
-        stretch,
-        Transform.create("random_rotation", degrees=(0.0, 360.0)),   # rotation-invariant targets
-        Transform.create("random_hflip"),
-        Transform.create("random_vflip"),
-        Transform.create("gaussian_blur", p=0.3),                     # seeing / PSF variation
+        "to_float",
+        "asinh_stretch",
+        {"name": "random_rotation", "degrees": (0.0, 360.0)},         # rotation-invariant targets
+        "random_hflip",
+        "random_vflip",
+        {"name": "gaussian_blur", "p": 0.3},                          # seeing / PSF variation
         # Photometric ops infer each image's own value range, so nothing is clipped to [0, 1].
-        Transform.create("rand_augment", num_ops=1, magnitude=5, ops=["Identity", "Contrast", "Brightness", "Sharpness"]),
+        {"name": "rand_augment", "num_ops": 1, "magnitude": 5, "ops": ["Identity", "Contrast", "Brightness", "Sharpness"]},
     ])
-    val_transform = Compose([Transform.create("to_float"), stretch])
+    val_transform = Compose(["to_float", "asinh_stretch"])
 
     raw = render_source(1, torch.Generator().manual_seed(8))   # a bright one: peak ~1300, noise sigma 1
     out = train_transform(Sample(image=raw.clone(), target={"labels": torch.tensor(1)})).image
@@ -132,18 +130,18 @@ def main() -> None:
 
     # --- Model: the band count is just in_channels -----------------------------
     model = build_sequential_model(
-        backbone=("resnet18", {"in_channels": len(BANDS)}),
-        necks=["global_avg_pool"],
-        head=("vanilla_classification_head", {"num_classes": len(CLASSES), "hidden_features": 128}),
+        backbone={"name": "resnet18", "in_channels": len(BANDS)},
+        necks="global_avg_pool",
+        head={"name": "vanilla_classification_head", "num_classes": len(CLASSES), "hidden_features": 128},
     )
     task = Task.create("classification_task")
     train_loader = build_dataloader(train_set, task=task, batch_size=BATCH_SIZE, shuffle=True)
     val_loader = build_dataloader(val_set, task=task, batch_size=BATCH_SIZE)
 
-    trainer = Trainer(model, task, Optimizer.create("adamw", model, lr=1e-3), device="cpu")
-    trainer.train(train_loader, max_iter=MAX_ITER)
-    print(f"after {MAX_ITER} iterations: train loss {trainer.storage.latest()['total_loss']:.3f}, "
-          + ", ".join(f"val_{k}={v:.3f}" for k, v in trainer.evaluate(val_loader).items()))
+    with tempfile.TemporaryDirectory(prefix="optastra_bands_") as output_dir:
+        run = fit(model, task, train_loader, val_loader, output_dir=output_dir, epochs=EPOCHS, device="cpu",
+                  optimizer={"name": "adamw", "lr": 1e-3})
+        print(f"after {EPOCHS} epochs:", {k: round(v, 3) for k, v in run.evaluate(val_loader).items()})
 
 
 if __name__ == "__main__":

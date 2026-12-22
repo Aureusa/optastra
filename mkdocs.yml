@@ -14,11 +14,10 @@ theme:
 
 nav:
   - Home: index.md
-  - Getting Started: getting-started.md
-  - Tutorials: tutorials.md
-  - Concepts: concepts.md
+  - Guide: guide.md
   - Extending: extending.md
   - API Reference: api.md
+  - Motivation: motivation.md
 
 plugins:
   - search

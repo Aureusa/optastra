@@ -10,10 +10,10 @@ the Trainer knows nothing about models.
 
 This file holds what you need before editing. Further reading:
 
-- `docs/concepts.md`: the abstractions in depth, including DDP, evaluation and checkpoints
-- `docs/extending.md`: copy-paste recipes per component type
-- `CONTRIBUTING.md`: conventions and test expectations
-- `examples/README.md`: index of runnable CPU scripts; `05` is a full training run with `fit`, `14` is DETR
+- `docs/guide.md`: how a user trains, predicts, pretrains, detects and uses several GPUs, with `fit`
+- `docs/extending.md`: how the parts fit together and a recipe per component type
+- `examples/README.md`: index of runnable CPU scripts; `01` is a full training run, `07` is DETR
+- The docstring of `Trainer`: options, DDP, order of hook events
 
 ## Commands
 
@@ -21,7 +21,7 @@ This file holds what you need before editing. Further reading:
 pip install -e ".[dev]"                              # Python >= 3.10, torch >= 2.1
 python -m pytest tests/<family> -q                   # while iterating
 python -m pytest -q                                  # full suite (~650 test functions, many parametrized)
-python examples/04_list_and_describe_components.py   # what is registered
+python -c "import optastra; print(optastra.list_all_registered_components())"   # what is registered
 ```
 
 - Tests and examples need no GPU, dataset or network. The full suite builds every backbone and
@@ -172,7 +172,10 @@ geometry). Look there before writing a layer.
 5. Add `tests/<family>/test_<name>.py`: registration, construction, output shapes, and the **values** of
    anything numeric against a hand-computed or reference result. Past bugs (misaligned anchors, weight
    decay silently 0, a frozen BYOL target) all passed shape tests.
-6. Update `docs/` (`api.md` lists modules by hand) and the README status section if users will see it.
+6. Update the docs if users will notice: `docs/guide.md` for using it, `docs/extending.md` for building on it, the table
+   in the README. List new modules in `docs/api.md`. `tests/test_docs.py` runs every Python snippet of the README and
+   those two pages from top to bottom, runs all examples, and checks links and `api.md`. So snippets must work on a CPU
+   with small toy data. Say a thing in one place only.
 
 Tests that automatically cover everything registered: `tests/core/test_config_yaml.py` (configs are
 YAML-safe) and `tests/backbones/test_out_spec_contract.py` (measured channels and strides match
@@ -244,7 +247,8 @@ Current behaviour of the code. If you fix one, remove it from this list.
 - Set `num_classes` on the architecture, not in a nested head ref: the nested form raises `TypeError`. DETR's `d_model` likewise belongs on the architecture.
 - For DETR, switch both parts of the task: `Task.create("detection_task", criterion="detr_criterion",
   postprocessor="detr_postprocessor")`. The postprocessor otherwise stays the R-CNN one.
-- `warmup_cosine` requires `total_steps`. `fit` fills it in; `Scheduler.create` does not.
+- `warmup_cosine` requires `total_steps`. `fit` fills it in; `Scheduler.create` does not. `warmup_steps` defaults to 500
+  and raises if the run is shorter.
 - `roi_align` takes `stage` or `stages`. The `*_fpn` presets set `stages`, so to use one level pass `stages=()` as well.
 - DINO's durations (`teacher_temp_warmup_steps`, `freeze_prototypes_steps`) are in steps and default to
   ImageNet-sized epochs. In a short run the defaults keep the prototypes frozen throughout.
@@ -264,18 +268,13 @@ Current behaviour of the code. If you fix one, remove it from this list.
   does both.
 - `classification_task` accepts `reduction="none"`, but the Trainer cannot use it: it needs a scalar loss.
 
-**Docs that disagree with the code**
-- `docs/extending.md` says heads are validated for `out_spec`. They are not, and most heads set none.
-- `docs/api.md` does not list the decoder and DETR modules, and the README calls `losses/` an empty
-  placeholder although it holds `sigmoid_focal_loss` and the self-distillation losses.
-
 ## Not implemented
 
 Swin, segmentation tasks, MAE, CLIP, DINOv2 as a preset (its ingredients exist as options of `dino` / `ibot`: untied
 heads, Sinkhorn, KoLeo; not SwiGLU, register tokens or its efficiency work), multi-task training (a sketch is commented in
 `tasks/base.py`), mAP evaluation (detection reports losses and simple per-batch metrics) and tested
-multi-node training. The README also lists goals, so check its Status section or `list_all()` before
-assuming that something exists.
+multi-node training. No backbone can read torchvision or timm weights: the parameter names differ.
+`docs/motivation.md` describes goals, not features.
 
 The unmerged local branch `refactor/simplify-framework` explores different conventions (direct class
 registration, objectives, typed outputs). They do not apply to `main`; do not mix them in.

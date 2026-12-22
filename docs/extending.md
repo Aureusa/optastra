@@ -1,264 +1,303 @@
-# Extending Optastra
+# Extending
 
-Every family follows the same two-piece pattern. Once you've added one
-component to a family, adding another is copy-paste-rename.
+How the parts fit together, and a recipe for each kind of part you can add. You can add parts in your own project; they
+do not have to live in this repository. The snippets run from top to bottom.
 
-## Recipe: add a new Backbone
+## How it fits together
 
-1. Pick (or create) a file under `optastra/backbones/`, e.g.
-   `optastra/backbones/my_net.py`.
-2. Define a config dataclass, the module class, and a registration
-   function:
-
-   ```python
-   from dataclasses import dataclass
-   import torch.nn as nn
-
-   from .base import Backbone
-   from ..nn.features import FeatureMaps, FeatureSpec
-
-   __all__ = ["MyNet", "MyNetConfig"]
-
-   @dataclass
-   class MyNetConfig:
-       in_channels: int = 3
-       width: int = 64
-
-   class MyNet(Backbone):
-       def __init__(self, cfg: MyNetConfig):
-           super().__init__()
-           self.cfg = cfg
-           self.stem = nn.Conv2d(cfg.in_channels, cfg.width, 3, padding=1)
-           # `out_spec` is required -- Backbone._post_create checks for it.
-           self.out_spec = FeatureSpec(channels={"C1": cfg.width}, strides={"C1": 1})
-
-       def forward(self, images) -> FeatureMaps:
-           return FeatureMaps(feature_maps={"C1": self.stem(images)})
-
-   @Backbone.register(config=MyNetConfig())
-   def my_net(cfg: MyNetConfig) -> MyNet:
-       return MyNet(cfg)
-   ```
-
-3. Re-export the class and config from `optastra/backbones/__init__.py`:
-   `from .my_net import MyNet, MyNetConfig` (and add them to its `__all__`).
-   Importing the module is what runs `Backbone.register`; registration
-   itself never touches `__all__`, so the module decides what it exports.
-4. Use it immediately: `Backbone.create("my_net", width=128)`.
-   Several variants of one class can be registered in a loop with an
-   explicit `name=` (see `backbones/efficientnet.py`):
-
-   ```python
-   for name, cfg in {"my_net_s": MyNetConfig(width=32), "my_net_l": MyNetConfig(width=128)}.items():
-       Backbone.register(MyNet, config=cfg, name=name)
-   ```
-5. Add a test under `tests/backbones/` (see `test_resnet.py` for the
-   shape).
-
-The same shape applies to `Task`, `Optimizer`, `Scheduler`, `Algorithm`,
-`Architecture`, and `Transform` (plain `Factory` subclasses -- no
-`in_spec` argument): import the family's base class and call
-`<Base>.register(...)` directly, no separate registry module needed.
-
-## Recipe: add a new Neck / Head / ProposalGenerator / RegionExtractor
-
-Identical, except the entrypoint and `create()` take an extra `in_spec:
-FeatureSpec` first argument (these are `SpecFactory` subclasses):
-
-```python
-@Neck.register(config=MyNeckConfig())
-def my_neck(in_spec: FeatureSpec, cfg: MyNeckConfig) -> MyNeck:
-    return MyNeck(in_spec, cfg)
+```text
+Dataset -> Sample -> Transforms -> collate -> batch
+images -> Backbone -> FeatureMaps -> Neck(s) -> FeatureMaps -> Head -> HeadOutput        the model
+batch -> Task.step(model, batch) -> Step(loss, ...)                                       the task
+Trainer: batches, backward, optimizer step, mixed precision, GPUs; calls Hooks            the runtime
+fit: a Trainer with the usual hooks
 ```
 
-Call `in_spec.require("channels", "strides")` (or `"embed_dim"`, etc.)
-at the top of `__init__` so a mismatched pipeline fails immediately with
-a clear message instead of a confusing shape error deep in `forward`.
-Set `self.out_spec` before returning -- `Neck`/`Head`/etc. all validate
-it via `_post_create`.
+Backbones know nothing about tasks, tasks nothing about devices or precision, and the Trainer nothing about models. That
+is why each part can be replaced alone.
 
-## Recipe: add a new Transform
+Three types connect the parts of a model (`optastra.nn.features`):
+
+| Type | Contents |
+| --- | --- |
+| `FeatureMaps` | what backbones and necks return: `feature_maps` (a dict of B, C, H, W tensors), `pooled` (B, D), `patch_tokens` (B, N, D), `cls_token`, `extra` |
+| `FeatureSpec` | the same, described **before** any data is seen: `channels` and `strides` per level, `embed_dim`, `num_tokens` |
+| `HeadOutput` | what heads return: `logits`, `values`, `boxes`, `scores`, `masks`, `embedding`, `extra` |
+
+Each part sets `self.out_spec`, and the next one is built from it. So a part that does not fit fails when the model is
+built, not in the middle of training. Levels are called `C2` to `C5` (strides 4 to 32), and `P2` to `P5` after an FPN. A
+ViT returns its tokens, `pooled`, and one spatial map, so it works with the same necks.
+
+## Registering a part
+
+Every kind of part is added in the same way: a config, a class, and a name.
 
 ```python
-# optastra/transforms/my_transform.py
 from dataclasses import dataclass
-from . import rng
-from .base import Transform
+import torch
+import torch.nn as nn
+from optastra import Backbone
+from optastra.nn.features import FeatureMaps, FeatureSpec
 
 @dataclass
-class MyTransformConfig:
-    probability: float = 0.5
+class TinyNetConfig:
+    in_channels: int = 3
+    width: int = 16
 
-class MyTransform(Transform):
-    def __init__(self, cfg: MyTransformConfig = MyTransformConfig()):
+class TinyNet(Backbone):
+    def __init__(self, cfg):
+        super().__init__()
         self.cfg = cfg
+        self.stem = nn.Conv2d(cfg.in_channels, cfg.width, 3, stride=4, padding=1)
+        self.out_spec = FeatureSpec(channels={"C2": cfg.width}, strides={"C2": 4})
 
-    def __call__(self, sample):
-        if rng.rand() < self.cfg.probability:   # never `random` / torch's global RNG
-            ...  # mutate sample.image (and sample.target if it moves pixels!)
-        return sample
+    def forward(self, images):
+        return FeatureMaps(feature_maps={"C2": self.stem(images)})
 
-@Transform.register(config=MyTransformConfig())
-def my_transform(cfg: MyTransformConfig) -> MyTransform:
-    return MyTransform(cfg)
+Backbone.register(TinyNet, config=TinyNetConfig(), name="tiny_net")
+Backbone.register(TinyNet, config=TinyNetConfig(width=64), name="tiny_net_wide")      # a preset is another name
 ```
 
-Add `from .my_transform import *` to `optastra/transforms/__init__.py`.
-If your transform mixes multiple samples together (CutMix/MixUp-style),
-subclass `BatchTransform` instead and register with
-`@BatchTransform.register` -- it operates on a collated batch dict, not
-a single `Sample`.
-
-A preset ("`my_transform_strong`") is just another registration whose
-defaults live in its config, so `describe()` shows them and
-`create(..., field=value)` overrides still win:
+It now works everywhere a name does:
 
 ```python
-@Transform.register(config=MyTransformConfig(probability=0.9))
-def my_transform_strong(cfg: MyTransformConfig) -> MyTransform:
-    return MyTransform(cfg)   # don't set cfg fields here -- that would discard user overrides
+from optastra import build_sequential_model
+
+head = {"name": "vanilla_classification_head", "num_classes": 3}
+model = build_sequential_model({"name": "tiny_net", "width": 32}, "global_avg_pool", head)
+assert model(torch.rand(2, 3, 32, 32)).logits.shape == (2, 3)
 ```
 
-### Transform conventions
+- **The config holds plain data only**: text, numbers, booleans, lists, dicts, other configs, or references to parts. Choose a class
+  or function through its name. This is what makes a run writable to `run.yaml`.
+- **Do not change `cfg` in the constructor** or in a factory function: that would discard the user's options.
+- **Registration happens on import.** Import your module before you use the name, or call `load_run`.
+- Inside optastra the registered thing is often a function decorated with `@Backbone.register(config=...)`. Its name
+  then becomes the registered name. Both forms do the same.
 
-- **Randomness.** Draw every random number from `optastra.transforms.rng`
-  (`rng.rand()`, `rng.uniform(a, b)`, `rng.choice(seq)`, ... or
-  `rng.get_generator()` for torch ops), never from `random` or torch's
-  global RNG. `seed_transforms(seed)` makes a pipeline reproducible;
-  otherwise the stream is seeded from `torch.initial_seed()` the first
-  time a transform runs in a process, so `torch.manual_seed(s)` also
-  works *if it is called before the first transform runs* (call
-  `seed_transforms` to re-seed later). DataLoader workers automatically get
-  distinct, reproducible streams (`worker_init_fn` is available if you want
-  to be explicit).
-- **Targets.** Anything that moves pixels must move `target["boxes"]`
-  ((N, 4) XYXY absolute pixels), `target["masks"]` ((N, H, W)) and
-  `target["mask"]` ((H, W)) with it: masks with nearest-neighbour
-  interpolation, boxes clipped to the image, degenerate boxes dropped
-  together with their `labels`/`masks`. The helpers `crop_sample`,
-  `resize_sample` and `affine_sample` in `optastra.transforms.geometric` do
-  all of that for you.
-- **Images.** Photometric transforms accept any channel count, integer
-  images (converted with `functional.to_float_image`: uint8/uint16 to
-  [0, 1], signed ints kept as raw values) and any float value range. Ops that
-  need to know "black" and "white" take `value_range=(lo, hi)`; with `None`
-  it is (0, 1) for images inside [0, 1] and the image's own (min, max)
-  otherwise. Results are clamped to that range, never unconditionally to
-  [0, 1]. Hue is RGB-only (skipped by `color_jitter` for C != 3); saturation
-  and grayscale use the band mean for C != 3. See
-  `optastra/transforms/functional.py` for the full rules.
+### Parts that contain parts
 
-## Recipe: add a new PatchMasker
-
-Decides which patches a masked-image objective (`ibot`) hides. The base class
-handles the ratio, the share of masked images and the seeding; you choose the
-patches:
+A config can refer to other parts. The user then swaps them by name:
 
 ```python
-@PatchMasker.register(config=PatchMaskConfig(ratio=(0.2, 0.4)))
-def my_mask(cfg): return MyMask(cfg)
-
-class MyMask(PatchMasker):
-    def sample_mask(self, grid_size, count, rng):   # rng: numpy Generator
-        ...                                         # (h, w) bool array with `count` True entries
-
-Algorithm.create("ibot", masker="my_mask")
-```
-
-A backbone can be masked if it sets `supports_patch_mask = True` and its
-`forward` takes `patch_mask` and `mask_token`, as `ViT` does.
-
-## Recipe: add a new Task
-
-A new loss is a `Task` with one method:
-
-```python
-from dataclasses import dataclass
-import torch.nn.functional as F
-from optastra import Step, Task, read_output
+from optastra import Architecture, ComponentRef, Head, Neck, component_field
+from optastra.core.component_ref import ComponentRefConfigMixin
 
 @dataclass
-class FocalConfig:
-    gamma: float = 2.0
+class TwoStepConfig(ComponentRefConfigMixin):
+    backbone: ComponentRef = component_field(Backbone, default_name="resnet18")
+    head: ComponentRef = component_field(Head, default_name="vanilla_classification_head")
 
-class FocalTask(Task):
+class TwoStep(Architecture):
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = cfg
+        self.backbone = cfg.backbone.resolve(Backbone)
+        self.pool = Neck.create("global_avg_pool", in_spec=self.backbone.out_spec)
+        self.head = cfg.head.resolve(Head, in_spec=self.pool.out_spec)
+
+    def forward(self, images):
+        return self.head(self.pool(self.backbone(images)))
+
+Architecture.register(TwoStep, config=TwoStepConfig(), name="two_step")
+model = Architecture.create("two_step", backbone="tiny_net", head={"num_classes": 5})
+assert model(torch.rand(2, 3, 32, 32)).logits.shape == (2, 5)
+```
+
+`{"num_classes": 5}` without a name keeps the default part and changes one option. A different name starts from that
+part's own defaults. A config cannot have fields called `name` or `overrides`.
+
+Every created part remembers its name and options in `component_ref`. `config_to_plain` turns that into plain data for
+YAML or JSON, and `config_from_plain` turns it back:
+
+```python
+from optastra import config_from_plain, config_to_plain
+
+plain = config_to_plain(model.component_ref)
+again = Architecture.create(config_from_plain(plain))
+```
+
+`model.component_ref.resolve_config(Architecture)` gives the full configuration, with all defaults filled in.
+
+## Backbone
+
+As above. Set `out_spec` to what `forward` really returns, use the level names `C2` to `C5` for their strides, and take
+`in_channels` as an option. Necks, heads and detectors then work unchanged. `optastra.nn.blocks` has ready-made blocks.
+See `examples/05_custom_backbone.py`.
+
+## Neck and head
+
+Their class takes the `FeatureSpec` of the part before them as first argument. State what you need from it:
+
+```python
+from optastra.nn.features import HeadOutput
+
+@dataclass
+class LinearHeadConfig:
+    num_classes: int = 10
+
+class LinearHead(Head):
+    def __init__(self, in_spec, cfg):
+        super().__init__()
+        in_spec.require("embed_dim")            # a clear error if there is no pooling neck
+        self.fc = nn.Linear(in_spec.embed_dim, cfg.num_classes)
+
+    def forward(self, features):
+        return HeadOutput(logits=self.fc(features.pooled))
+
+Head.register(LinearHead, config=LinearHeadConfig(), name="linear_head")
+model = build_sequential_model("tiny_net", "global_avg_pool", "linear_head")
+```
+
+A neck also sets `self.out_spec` and returns `FeatureMaps`. Decoders, proposal generators and region extractors follow the
+same pattern.
+
+## Task
+
+The [guide](guide.md#use-your-own-loss) has a complete one. The methods of a `Task`:
+
+| Method or attribute | |
+| --- | --- |
+| `step(model, batch) -> Step` | required. `Step(loss, losses, pred, target)`: `losses` are parts to log, by name; `pred` and `target` go to `metrics` |
+| `metrics(pred, target)` | `{name: (sum, count)}` for a batch. A count of 0 leaves the batch out |
+| `summarize(means)` | last change to the results of a whole evaluation. Return the other entries too |
+| `predict(model, batch)` | what `run.predict` returns. The default is the output of the model |
+| `collate` | how samples become a batch: `"dense"` stacks (the default does the same), `"ragged"` pads images and keeps targets as a list, `"multiview"` gives `batch["views"]` |
+| `after_optimizer_step(state)` | called after every update, for instance for a moving average of the weights |
+| `state_dict()`, `load_state_dict(state)` | what a resumed run needs back |
+
+`read_output(output, "logits")` takes a field of a `HeadOutput`, or the tensor itself from a plain model.
+
+A metric that is not one sum divided by another, such as R², needs its own evaluator, returned by `build_evaluator()`.
+`optastra/tasks/regression.py` is the example. Its `sync()` adds up the numbers of all GPUs.
+
+**The staged form.** Detection and the self-supervised algorithms use `StagedTask`, which splits `step` into eight methods
+so that a subclass can change one. Use it when several tasks share most of their steps. Otherwise start from `Task`.
+
+## Transform
+
+```python
+from optastra import Sample, Transform
+from optastra.transforms import rng
+
+@dataclass
+class AddNoiseConfig:
+    probability: float = 0.5
+    sigma: float = 0.1
+
+class AddNoise(Transform):
     def __init__(self, cfg):
         self.cfg = cfg
 
-    def step(self, model, batch):
-        logits = read_output(model(batch["inputs"]), "logits").float()
-        labels = batch["targets"]["labels"]
-        ce = F.cross_entropy(logits, labels, reduction="none")
-        loss = ((1 - (-ce).exp()) ** self.cfg.gamma * ce).mean()
-        return Step(loss, pred=logits, target=labels)
+    def __call__(self, sample):
+        if rng.rand() < self.cfg.probability:
+            noise = torch.randn(sample.image.shape, generator=rng.get_generator())
+            sample.image = sample.image + self.cfg.sigma * noise
+        return sample
 
-    def metrics(self, logits, labels):                      # optional
-        return {"accuracy": ((logits.argmax(1) == labels).sum(), len(labels))}
-
-Task.register(FocalTask, config=FocalConfig(), name="focal")
+Transform.register(AddNoise, config=AddNoiseConfig(), name="add_noise")
+noisy = Transform.create("add_noise", probability=1.0)(Sample(image=torch.zeros(5, 8, 8)))
 ```
 
-`fit(model, Task.create("focal", gamma=1.5), ...)` trains with it, and
-`run.yaml` records the option. `load_run` finds the task by its name, so
-import the module that registers it first.
+- **Randomness** comes from `optastra.transforms.rng`, never from `random` or torch's global generator. Then
+  `seed_everything` or `seed_transforms` makes it repeatable, and every loader process draws its own numbers.
+- **If pixels move, the targets move too**: `boxes` (x1, y1, x2, y2 in pixels), `masks` and `mask`. The functions
+  `crop_sample`, `resize_sample` and `affine_sample` in `optastra.transforms.geometric` do that for you.
+- **Accept any number of channels and any value range.** Do not clip to 0..1. `infer_value_range` in
+  `optastra.transforms.functional` finds black and white.
+- To mix images of a batch, as MixUp does, subclass `BatchTransform`. It gets the batch, and
+  `BatchTransformHook([...])` applies it.
 
-- `read_output` takes a field of a `HeadOutput`, or the tensor itself if the
-  model is a plain `nn.Module`. You can also read the output yourself.
-- `Step(loss, losses, pred, target)`: `losses` holds parts to log by name;
-  `pred` and `target` are what `metrics` receives.
-- `metrics` returns `{name: (sum, count)}`. Sums and counts are added up over
-  batches and GPUs before dividing, so results are exact, also when only some
-  samples count. `total_loss` is added for you.
-- `summarize(means)` changes the final numbers of a validation pass, e.g. adds a root
-  or a mean over classes. Return the other entries too.
-- `predict(model, batch)` is what `run.predict()` returns. The default is the
-  model output.
-- `collate` names how samples become a batch; the default stacks tensors.
+## Hook
 
-`optastra/tasks/classification.py` is a complete example. If a metric is not a
-ratio of two sums (R², mAP), override `build_evaluator()` to return an
-Evaluator (`reset` / `process` / `sync` / `summarize`), as
-`optastra/tasks/regression.py` does. Its `sync()` adds up the accumulators of
-all processes with `optastra.core.distributed.sum_across_processes`; without
-it, multi-GPU evaluation raises an error.
-
-**The staged form.** Detection and the SSL algorithms use `StagedTask`, which
-splits a step into eight methods (`validate_batch`, `split_inputs_targets`,
-`preprocess_targets`, `forward_model`, `compute_losses`, `reduce_losses`,
-`compute_metrics`, `decode_predictions`) so that a subclass can change one of
-them. `required_fields` names the `HeadOutput` fields it needs. Its
-`compute_metrics` returns per-batch means, averaged by batch size. Use it when
-several tasks share most stages; otherwise start from `Task`.
-
-## Recipe: add a new Hook
+A hook runs your code at fixed points of the training loop. It is a plain class, without registration:
 
 ```python
-# optastra/training/hooks/my_hook.py
-from .base import Hook
+from optastra.training.hooks import Hook
 
-class MyHook(Hook):
+class LogWeightNorm(Hook):
     def after_step(self, state):
-        ...  # read state.storage / state.last_output, never state.model internals
+        if state.step % 10 == 0:
+            norm = sum(p.detach().pow(2).sum() for p in state.model.parameters()).sqrt()
+            state.storage.put_scalar("weight_norm", norm.item())
 ```
 
-Hooks are plain classes, not registry-backed -- add yours to
-`optastra/training/hooks/__init__.py`'s explicit import list and pass an
-instance to `trainer.register_hooks([MyHook(...)])`.
+Pass it as `fit(..., hooks=[LogWeightNorm()])`. What you put in `state.storage` appears in the log and in
+`metrics.jsonl`.
 
-In multi-GPU (DDP) runs every hook runs in every process. If yours only
-writes files or prints, set `main_process_only = True` on the class so it
-runs on rank 0 alone; if it changes training state, leave it False so all
-processes stay identical.
+- The points: `before_train`, `before_epoch`, `before_step`, `after_step`, `after_epoch`, `before_eval`, `after_eval`,
+  `after_train`. In `state` you find the model, optimizer, batch, `step` (completed steps) and `eval_results`.
+- `state.should_stop = True` ends the training properly.
+- With several GPUs every process runs every hook. Set `main_process_only = True` on the class if it only writes or prints.
+- `priority` decides the order; lower runs first. The default is 50, saving is at 100.
+- Give it `state_dict` and `load_state_dict` if a resumed run needs its state.
 
-## Conventions checklist
+`optastra.training.hooks` has ready-made ones: `FreezeBackboneHook`, `EMAHook`, `WeightDecayScheduleHook`, `VisualizerHook`
+and those that `fit` uses.
 
-- One file per component (or a small family of closely related ones,
-  like `necks/pool.py`).
-- Config is a plain `@dataclass`, never a raw dict.
-- The registration function's *name* is the string users pass to
-  `create()` -- name it what you want to type, not what the class is
-  called (e.g. `vanilla_classification_head`, not `ClassificationHead`).
-- `Factory` (no upstream wiring) vs `SpecFactory` (needs `in_spec`) --
-  see [Concepts](concepts.md#registry---factory---componentref).
-- Re-export new public names from the family's `__init__.py`.
-- Add a test under the matching `tests/<family>/` directory.
+## Using the Trainer directly
+
+`fit` only puts existing parts together. If you need another arrangement, do the same yourself:
+
+```python
+from optastra import ArrayDataset, Optimizer, Task, Trainer, build_dataloader
+from optastra.training.hooks import CheckpointHook, EvalHook
+
+task = Task.create("classification_task")
+loader = build_dataloader(ArrayDataset(torch.rand(8, 3, 32, 32), {"labels": torch.arange(8) % 3}), task, batch_size=4)
+trainer = Trainer(model, task, Optimizer.create("adamw", model, lr=1e-3), device="cpu",
+                  hooks=[LogWeightNorm(), CheckpointHook("runs/by_hand", save_every=2)])
+trainer.register_hooks([EvalHook(2, lambda: trainer.evaluate(loader))])
+trainer.train(loader, max_iter=4)
+```
+
+The docstring of `Trainer` lists its options and the order of events.
+
+## Self-supervised algorithm
+
+Subclass `Algorithm`, a `StagedTask` whose batch is `{"views": [...]}`. Add `build_model()`, put moving averages and schedules
+in `after_optimizer_step(state)`, and return their state from `state_dict()`. `build_encoder` in
+`optastra.algorithms.base` builds any backbone with a pooled output. `optastra/algorithms/simclr/` is the shortest
+example.
+
+To change which patches iBOT hides, subclass `PatchMasker` and write `sample_mask(grid_size, count, rng)`, which returns
+a boolean array with `count` patches set. To make a backbone maskable, set `supports_patch_mask = True` and accept
+`patch_mask` and `mask_token` in `forward`, as `ViT` does.
+
+## Detection
+
+Detectors are architectures of parts: backbone, neck, `ProposalGenerator`, `RegionExtractor` and heads, or for DETR an encoder,
+a `Decoder` and a head. The loss lives in a `DetectionCriterion`, which has a `Matcher` and a `Sampler`, and the
+conversion to final boxes in a `Postprocessor`. All of them are registered, so each can be swapped by name.
+
+- Boxes are x1, y1, x2, y2 in pixels; sizes are (height, width); points are (x, y).
+- DETR models work inside with centre, width and height as fractions of each image's own size.
+- Class numbers start at 0, and the last logit means "background".
+- The keys of `extra` are constants in `optastra/detection/keys.py` and `optastra/decoders/keys.py`, with their shapes.
+
+DETR's decoder has three kinds of query: `detr_decoder` learns an embedding per query, `conditional_detr_decoder` also
+predicts a reference point from it, and in `dab_detr_decoder` the reference point itself is learned. The last two also
+accept queries at positions you give: `QuerySet(reference_points=...)`.
+
+## Adding to optastra itself
+
+1. **One file per part**, in the directory of its family, with an explicit `__all__`. Import it in the family's
+   `__init__.py`, otherwise it is never registered.
+2. **Always add tests**, in `tests/<family>/`: that it can be created, its shapes, its errors, and for everything numeric
+   the **values**, against a result computed by hand or by another library. Past bugs, such as shifted anchors and a
+   BYOL target that never moved, passed every shape test.
+3. **Use torch, `optastra.nn.layers` and `optastra.nn.blocks`** before writing a layer.
+4. **List new modules in `docs/api.md`**, and describe what users will notice in the guide.
+
+Some tests cover every registered part by themselves: that configs can be written to YAML, and that a backbone's
+`out_spec` is true. The Python snippets in the README and in these pages, and the scripts in `examples/`, are tests too.
+
+A new family is rarely needed. It is a base class with a registry of its own, imported in `optastra/core/bootstrap.py`:
+
+```python
+from optastra.core.factory import Factory
+from optastra.core.registry import FamilyRegistry
+
+class Metric(Factory["Metric"]):                # SpecFactory if it needs the FeatureSpec before it
+    _registry = FamilyRegistry("metric")
+```
