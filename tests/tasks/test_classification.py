@@ -162,3 +162,11 @@ def test_model_output_type_and_fields_are_checked():
         task.run_step(lambda x: {"logits": x}, batch)
     with pytest.raises(ValueError, match="logits"):
         task.run_step(lambda x: HeadOutput(values=x), batch)
+
+
+def test_the_loss_of_half_precision_logits_is_computed_in_32_bit():
+    # On a GPU, autocast runs the softmax of bf16 logits in bf16: up to 0.007 off for a batch of 5.
+    logits, labels = torch.randn(5, 3).bfloat16(), torch.randint(0, 3, (5,))
+    out = ClassificationTask().run_step(lambda x: HeadOutput(logits=x), {"inputs": logits, "targets": {"labels": labels}}, "val")
+    assert out.loss.dtype == out.raw_predictions.dtype == torch.float32
+    assert torch.equal(out.loss, F.cross_entropy(logits.float(), labels))

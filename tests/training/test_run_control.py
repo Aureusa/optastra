@@ -186,7 +186,7 @@ def test_byol_target_moves_without_any_extra_wiring(tmp_path):
 
     algo2, _, trainer2 = _byol()
     Checkpointer(str(tmp_path)).load(trainer2.state, str(tmp_path / "ckpt_2.pt"))
-    assert algo2.step == 2
+    assert algo2.steps_done == 2
 
 
 def test_a_checkpoint_without_task_state_is_reported(tmp_path, log):
