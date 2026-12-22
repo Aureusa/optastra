@@ -262,7 +262,7 @@ def test_teacher_moves_by_exactly_the_ema_formula():
         assert any(not torch.equal(new_student[k], old[k]) for k in new_student)
         for name, p in teacher.named_parameters():
             torch.testing.assert_close(p.detach(), 0.9 * old[name] + 0.1 * new_student[name].detach())
-    assert algo.step == 1
+    assert algo.steps_done == 1
 
 
 def test_resume_equals_an_uninterrupted_run(tmp_path):
@@ -287,7 +287,7 @@ def test_resume_equals_an_uninterrupted_run(tmp_path):
     Checkpointer(str(tmp_path)).load(trainer_b.state, path)
     _train(trainer_b, loader[2:], 4)
 
-    assert algo_b.step == 4
+    assert algo_b.steps_done == 4
     ref, resumed = _snapshot(model_ref), _snapshot(model_b)
     assert ref["cls_targets.center"].abs().sum() > 0 and ref["patch_targets.center"].abs().sum() > 0
     for key in ref:

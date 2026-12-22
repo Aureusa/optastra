@@ -21,16 +21,6 @@ from optastra.training.logging_config import setup_logging
 BACKBONE = {"name": "resnet18", "in_channels": 2, "layers": [1, 1, 1, 1], "stem_channels": 8}
 
 
-@pytest.fixture(autouse=True)
-def _fresh_logging():
-    """Whatever handlers a test installs, the next one starts without."""
-    root = logging.getLogger("optastra")
-    before, propagate = root.handlers[:], root.propagate
-    root.handlers[:] = []
-    yield
-    root.handlers[:], root.propagate = before, propagate
-
-
 class _Linear(nn.Module):
     def __init__(self):
         super().__init__()
@@ -269,7 +259,7 @@ def test_evaluate_and_predict_use_the_best_weights(tmp_path):
     with torch.no_grad():
         expected = [run.model(batch["inputs"]).logits for batch in val]
     assert len(predictions) == 2
-    reference = [run.trainer.state.task.decode_predictions(HeadOutput(logits=e)) for e in expected]
+    reference = [e.argmax(1) for e in expected]
     assert str(predictions) == str(reference)
 
 
@@ -320,7 +310,7 @@ def test_an_algorithm_needs_no_wiring_and_can_be_rebuilt(tmp_path):
     target = [p.clone() for p in model.target_projector.parameters()]
     views = [{"views": [torch.randn(4, 2, 32, 32), torch.randn(4, 2, 32, 32)]} for _ in range(2)]
     run = fit(model, algo, views, output_dir=tmp_path / "run", epochs=2, device="cpu")
-    assert algo.step == 4
+    assert algo.steps_done == 4
     assert any(not torch.equal(a, b) for a, b in zip(target, model.target_projector.parameters()))
     rebuilt, rebuilt_algo = load_run(tmp_path / "run")
     assert _same(rebuilt, run.model) and rebuilt_algo.cfg == algo.cfg

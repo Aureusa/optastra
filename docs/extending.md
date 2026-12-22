@@ -170,20 +170,65 @@ A backbone can be masked if it sets `supports_patch_mask = True` and its
 
 ## Recipe: add a new Task
 
-Subclass `Task` and implement the abstract methods
-(`validate_batch`, `split_inputs_targets`, `preprocess_targets`,
-`forward_model`, `compute_losses`, `reduce_losses`, `compute_metrics`,
-`decode_predictions`) -- `optastra/tasks/regression.py` is written as a
-compact template, and `optastra/tasks/classification.py` is the other
-short complete example. If a metric can't be averaged over batches (R²,
-exact accuracy over unequal batches, mAP), also override
-`build_evaluator()` to return an Evaluator (`reset` / `process` /
-`summarize`) that accumulates over the whole eval pass, plus `sync()`
-so it also works in multi-GPU runs: add up the accumulators of all
-processes with `optastra.core.distributed.sum_across_processes` (see
-`RegressionEvaluator.sync`). Set `required_fields` to the `HeadOutput`
-fields your task needs (e.g. `("logits",)`) so a mismatched head fails
-loudly via `Task.validate_predictions`.
+A new loss is a `Task` with one method:
+
+```python
+from dataclasses import dataclass
+import torch.nn.functional as F
+from optastra import Step, Task, read_output
+
+@dataclass
+class FocalConfig:
+    gamma: float = 2.0
+
+class FocalTask(Task):
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def step(self, model, batch):
+        logits = read_output(model(batch["inputs"]), "logits").float()
+        labels = batch["targets"]["labels"]
+        ce = F.cross_entropy(logits, labels, reduction="none")
+        loss = ((1 - (-ce).exp()) ** self.cfg.gamma * ce).mean()
+        return Step(loss, pred=logits, target=labels)
+
+    def metrics(self, logits, labels):                      # optional
+        return {"accuracy": ((logits.argmax(1) == labels).sum(), len(labels))}
+
+Task.register(FocalTask, config=FocalConfig(), name="focal")
+```
+
+`fit(model, Task.create("focal", gamma=1.5), ...)` trains with it, and
+`run.yaml` records the option. `load_run` finds the task by its name, so
+import the module that registers it first.
+
+- `read_output` takes a field of a `HeadOutput`, or the tensor itself if the
+  model is a plain `nn.Module`. You can also read the output yourself.
+- `Step(loss, losses, pred, target)`: `losses` holds parts to log by name;
+  `pred` and `target` are what `metrics` receives.
+- `metrics` returns `{name: (sum, count)}`. Sums and counts are added up over
+  batches and GPUs before dividing, so results are exact, also when only some
+  samples count. `total_loss` is added for you.
+- `summarize(means)` changes the final numbers of a validation pass, e.g. adds a root
+  or a mean over classes. Return the other entries too.
+- `predict(model, batch)` is what `run.predict()` returns. The default is the
+  model output.
+- `collate` names how samples become a batch; the default stacks tensors.
+
+`optastra/tasks/classification.py` is a complete example. If a metric is not a
+ratio of two sums (R², mAP), override `build_evaluator()` to return an
+Evaluator (`reset` / `process` / `sync` / `summarize`), as
+`optastra/tasks/regression.py` does. Its `sync()` adds up the accumulators of
+all processes with `optastra.core.distributed.sum_across_processes`; without
+it, multi-GPU evaluation raises an error.
+
+**The staged form.** Detection and the SSL algorithms use `StagedTask`, which
+splits a step into eight methods (`validate_batch`, `split_inputs_targets`,
+`preprocess_targets`, `forward_model`, `compute_losses`, `reduce_losses`,
+`compute_metrics`, `decode_predictions`) so that a subclass can change one of
+them. `required_fields` names the `HeadOutput` fields it needs. Its
+`compute_metrics` returns per-batch means, averaged by batch size. Use it when
+several tasks share most stages; otherwise start from `Task`.
 
 ## Recipe: add a new Hook
 

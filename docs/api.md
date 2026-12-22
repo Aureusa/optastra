@@ -49,6 +49,7 @@ Auto-generated from docstrings via [mkdocstrings](https://mkdocstrings.github.io
 ## Tasks
 
 ::: optastra.tasks.base
+::: optastra.tasks.staged
 ::: optastra.tasks.classification
 ::: optastra.tasks.criterion_based
 ::: optastra.tasks.detection

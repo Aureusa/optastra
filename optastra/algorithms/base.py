@@ -11,17 +11,18 @@ from ..core.registry import FamilyRegistry
 from ..necks.base import Neck
 from ..nn.features import FeatureMaps
 from ..nn.blocks.readout.mlp import MLP
-from ..tasks.base import Task, Stage
+from ..tasks.base import Stage
+from ..tasks.staged import StagedTask
 
 
 __all__ = ["Algorithm", "MLPHeadConfig", "build_encoder", "encode_features", "encode_pooled"]
 
 
-class Algorithm(Task):
+class Algorithm(StagedTask):
     """
     A self-supervised pretraining objective.
 
-    Reuses Task's step machinery (same run_step / TaskStepOutput / Trainer
+    Reuses StagedTask's step machinery (same run_step / TaskStepOutput / Trainer
     integration) -- the difference is entirely in what the batch contains
     and what the loss compares: multiple augmented views of the same
     image, no external labels. It is its *own* registry family
@@ -53,7 +54,7 @@ class Algorithm(Task):
             raise ValueError(f"{type(self).__name__} requires >= {self.min_views} views.")
 
     def split_inputs_targets(self, batch: Mapping[str, Any], stage: Stage = "train"):
-        # Reuse the same views as pseudo-targets so Task.run_step executes
+        # Reuse the same views as pseudo-targets so StagedTask.run_step executes
         # the normal train/val loss path without requiring external labels.
         return batch["views"], batch["views"]
 

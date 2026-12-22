@@ -5,17 +5,17 @@ Pairs with `vanilla_regression_head` (or any head that returns
 `HeadOutput.values` of shape (B, num_outputs)). Targets live in
 `Sample.target["values"]` as a scalar or a (num_outputs,) tensor per sample.
 
-This module is also a compact template for writing a new Task: the step
-methods `Task.run_step` calls, plus an Evaluator for dataset-level metrics.
+It is also the example of a Task with its own Evaluator, needed because R^2
+is not a ratio of two sums. Most tasks only need `Task.metrics`; see
+`classification.py`.
 """
 import torch
 import torch.nn.functional as F
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from .base import Task, Stage, TaskStepOutput
+from .base import Step, Task, TaskStepOutput, read_output
 from ..core.distributed import sum_across_processes
-from ..nn.features import HeadOutput
 
 
 __all__ = ["RegressionTask", "RegressionTaskConfig", "RegressionEvaluator"]
@@ -54,8 +54,8 @@ class RegressionEvaluator:
         self.target_sq_sum = None
 
     def process(self, output: TaskStepOutput, batch: Mapping[str, Any]) -> None:
-        pred = output.predictions.detach().to(torch.float64)
-        true = output.targets["values"].detach().to(torch.float64)
+        pred = output.raw_predictions.detach().to(torch.float64)
+        true = output.targets.detach().to(torch.float64)
         err = pred - true
         if self.abs_err is None:
             self.abs_err, self.sq_err, self.target_sum, self.target_sq_sum = (
@@ -103,7 +103,7 @@ class RegressionEvaluator:
 
 
 class RegressionTask(Task):
-    required_fields = ("values",)   # the head must return HeadOutput.values
+    """Regression on `HeadOutput.values` (or a plain tensor) of shape (B, num_outputs)."""
     collate = "dense"               # fixed-size images and targets -> stacked tensors
 
     def __init__(self, cfg: RegressionTaskConfig = RegressionTaskConfig()):
@@ -111,27 +111,8 @@ class RegressionTask(Task):
             raise ValueError(f"RegressionTask loss must be one of {_LOSSES}, got {cfg.loss!r}.")
         self.cfg = cfg
 
-    def validate_batch(self, batch: Mapping[str, Any], stage: Stage = "train"):
-        if "inputs" not in batch:
-            raise ValueError("RegressionTask expects 'inputs' in the batch.")
-        if stage != "predict" and "targets" not in batch:
-            raise ValueError(f"RegressionTask expects 'targets' in the batch for stage '{stage}'.")
-
-    def split_inputs_targets(self, batch: Mapping[str, Any], stage: Stage = "train"):
-        return batch["inputs"], (None if stage == "predict" else batch["targets"])
-
-    def preprocess_targets(self, raw_targets: Mapping[str, Any] | torch.Tensor) -> dict[str, torch.Tensor]:
-        values = raw_targets[self.cfg.target_key] if isinstance(raw_targets, Mapping) else raw_targets
-        values = values.float()
-        if values.dim() == 1:       # one scalar per sample: (B,) -> (B, 1)
-            values = values.unsqueeze(1)
-        return {"values": values}
-
-    def forward_model(self, model, inputs: torch.Tensor) -> HeadOutput:
-        return model(inputs)
-
-    def compute_losses(self, raw_preds: HeadOutput, targets: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        pred, true = raw_preds.values.float(), targets["values"]
+    def step(self, model, batch: Mapping[str, Any]) -> Step:
+        pred, true = self.predict(model, batch), self.values(batch["targets"])
         if pred.shape != true.shape:
             raise ValueError(
                 f"RegressionTask: predictions {tuple(pred.shape)} and targets {tuple(true.shape)} differ in shape. "
@@ -143,17 +124,19 @@ class RegressionTask(Task):
             loss = F.l1_loss(pred, true)
         else:
             loss = F.huber_loss(pred, true, delta=self.cfg.huber_delta)
-        return {f"{self.cfg.loss}_loss": loss}
+        return Step(loss, {f"{self.cfg.loss}_loss": loss}, pred, true)
 
-    def reduce_losses(self, losses: dict[str, torch.Tensor]) -> torch.Tensor:
-        return sum(losses.values())
+    def values(self, targets: Mapping[str, Any] | torch.Tensor) -> torch.Tensor:
+        """The target values as floats of shape (B, num_outputs)."""
+        values = (targets[self.cfg.target_key] if isinstance(targets, Mapping) else targets).float()
+        return values.unsqueeze(1) if values.dim() == 1 else values
 
-    def compute_metrics(self, raw_preds: HeadOutput, targets: Mapping[str, torch.Tensor]) -> dict[str, float]:
+    def metrics(self, pred: torch.Tensor, true: torch.Tensor) -> dict[str, tuple[Any, int]]:
         # Per-batch view (logged per eval step); dataset-level numbers come from the Evaluator.
-        return {"mae": (raw_preds.values.float() - targets["values"]).abs().mean().item()}
+        return {"mae": ((pred - true).abs().sum(), true.numel())}
 
-    def decode_predictions(self, raw_preds: HeadOutput) -> torch.Tensor:
-        return raw_preds.values.float()
+    def predict(self, model, batch: Mapping[str, Any]) -> torch.Tensor:
+        return read_output(model(batch["inputs"]), "values").float()
 
     def build_evaluator(self) -> RegressionEvaluator:
         return RegressionEvaluator()

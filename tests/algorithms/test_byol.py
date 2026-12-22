@@ -102,7 +102,7 @@ def test_target_moves_by_exactly_the_ema_formula_after_a_step():
     assert any(not torch.equal(updated[k], target_before[k]) for k in updated)
     # online network untouched by the EMA
     assert all(torch.equal(v, online[k]) for k, v in _snapshot(model.online_backbone).items())
-    assert algo.step == 1
+    assert algo.steps_done == 1
     assert trainer.storage.latest()["byol_momentum"] == pytest.approx(m)
 
 
@@ -113,7 +113,7 @@ def test_the_trainer_updates_the_target_during_training():
     before = _snapshot(model.target_projector)
     _train(trainer, _loader(3), max_iter=3)
     after = _snapshot(model.target_projector)
-    assert algo.step == 3
+    assert algo.steps_done == 3
     assert any(not torch.equal(before[k], after[k]) for k in before)
 
 
@@ -136,10 +136,10 @@ def test_ema_state_round_trips_through_checkpointer(tmp_path):
     algo_b, model_b = _byol(total_steps=4)
     trainer_b = Trainer(model_b, algo_b, Optimizer.create("sgd", model_b, lr=0.1), device="cpu")
     Checkpointer(str(tmp_path)).load(trainer_b.state, path)
-    assert algo_b.step == 2
+    assert algo_b.steps_done == 2
     _train(trainer_b, loader[2:], max_iter=4)   # resumes at iter 2
 
-    assert algo_b.step == algo_ref.step == 4
+    assert algo_b.steps_done == algo_ref.steps_done == 4
     ref, resumed = _snapshot(model_ref), _snapshot(model_b)
     for key in ref:
         torch.testing.assert_close(resumed[key], ref[key], msg=key)

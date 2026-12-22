@@ -23,7 +23,7 @@ from optastra.data import ShardedSampler
 from optastra.nn.features import HeadOutput
 from optastra.tasks import ClassificationTask
 from optastra.tasks.base import MeanMetricEvaluator
-from optastra import fit, seed_everything, steps_per_epoch
+from optastra import Step, fit, seed_everything, steps_per_epoch
 from optastra.transforms import rng
 from optastra.training.hooks import CheckpointHook, Hook, JSONWriterHook, ResumeHook
 
@@ -101,6 +101,21 @@ class _MeanMetricClassification(ClassificationTask):
         return MeanMetricEvaluator()
 
 
+class _MaskedTask(Task):
+    """The one-method form, with a metric over some of the samples only and a derived one."""
+
+    def step(self, model, batch):
+        pred, y = model(batch["inputs"]).values, batch["targets"]["values"]
+        return Step((pred - y).pow(2).mean(), pred=pred, target=y)
+
+    def metrics(self, pred, y):
+        counted = y[:, 0] > 0.4
+        return {"mse": ((pred - y)[counted].pow(2).sum(), counted.sum() * y.shape[1])}
+
+    def summarize(self, means):
+        return {**means, "rmse": means["mse"] ** 0.5} if "mse" in means else means
+
+
 def _trainer(model, task, **kwargs) -> Trainer:
     return Trainer(model, task, Optimizer.create("sgd", model, lr=0.1), device="cpu", **kwargs)
 
@@ -162,6 +177,7 @@ def _eval_setups():
     return {
         "classification": (Task.create("classification_task"), _Linear(3, 4, field="logits"), _ClassificationData),
         "regression": (Task.create("regression_task"), _Linear(3, 2), _RegressionData),
+        "masked": (_MaskedTask(), _Linear(), _RegressionData),
         "mean_metric": (_MeanMetricClassification(), _Linear(3, 4, field="logits"), _ClassificationData),
     }
 

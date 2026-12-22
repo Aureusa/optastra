@@ -30,7 +30,7 @@ from .core.describe import count_parameters
 from .backbones import Backbone
 from .necks import Neck
 from .heads import Head
-from .tasks import Task
+from .tasks import StagedTask, Step, Task, read_output
 from .decoders import Decoder
 from .algorithms.base import Algorithm
 from .algorithms.masking import PatchMasker
@@ -65,6 +65,9 @@ __all__ = [
     "Head",
     "Decoder",
     "Task",
+    "Step",
+    "StagedTask",
+    "read_output",
     "Algorithm",
     "PatchMasker",
     "Architecture",

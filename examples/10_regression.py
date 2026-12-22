@@ -13,8 +13,8 @@ What it shows:
        Evaluator -- exact over the whole validation set, not an average of
        per-batch numbers (R^2 can't be averaged that way).
 
-Writing a *new* kind of task? `optastra/tasks/regression.py` is a compact
-template: the step methods `Task.run_step` calls, plus an Evaluator.
+Writing a *new* kind of task? It needs one method, `step`: see "Add a new Task"
+in docs/extending.md.
 
 Run with:
     python examples/10_regression.py

@@ -49,7 +49,7 @@ Every component family is two things:
 There is no separate registry module to import -- `register` is a
 classmethod every `Factory`/`SpecFactory` subclass inherits, so a
 concrete component file only ever imports the base class it already
-subclasses. `Algorithm` subclasses `Task` to reuse its step logic but has
+subclasses. `Algorithm` subclasses `StagedTask` to reuse its step logic but has
 its own registry: SSL methods register with `@Algorithm.register`, tasks
 with `@Task.register`.
 

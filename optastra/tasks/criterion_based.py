@@ -3,14 +3,14 @@ from abc import ABC
 from typing import Any
 import torch
 
-from .base import Task
+from .staged import StagedTask
 from ..nn.features import HeadOutput
 
 
 __all__ = ["CriterionBasedTask"]
 
 
-class CriterionBasedTask(Task, ABC):
+class CriterionBasedTask(StagedTask, ABC):
     """Task family whose loss/metric/decode logic is fully owned by a
     Criterion + Postprocessor component, not by the Task itself. Detection,
     segmentation, and future criterion-driven tasks subclass this and only

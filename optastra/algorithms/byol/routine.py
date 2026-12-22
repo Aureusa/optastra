@@ -57,7 +57,7 @@ class BYOLTask(Algorithm):
 
     def __init__(self, cfg: BYOLConfig = BYOLConfig()):
         self.cfg = cfg
-        self.step = 0   # optimizer steps taken so far -- drives the momentum schedule
+        self.steps_done = 0   # optimizer steps taken so far -- drives the momentum schedule
 
     def build_model(self) -> BYOLModel:
         backbone, neck, embed_dim = build_encoder(self.cfg.backbone, self.cfg.neck)
@@ -80,16 +80,16 @@ class BYOLTask(Algorithm):
         model = getattr(state.model, "_orig_mod", state.model)   # unwrap torch.compile
         if not isinstance(model, BYOLModel):
             raise TypeError(f"BYOLTask expects a BYOLModel, got {type(model).__name__}.")
-        momentum = self.momentum_at(self.step, self.cfg.total_steps or state.max_iter)
+        momentum = self.momentum_at(self.steps_done, self.cfg.total_steps or state.max_iter)
         model.update_target(momentum)
-        self.step += 1
+        self.steps_done += 1
         state.storage.put_scalar("byol_momentum", momentum)
 
     def state_dict(self) -> dict:
-        return {"step": self.step}
+        return {"step": self.steps_done}
 
     def load_state_dict(self, state: dict) -> None:
-        self.step = state["step"]
+        self.steps_done = state["step"]
 
     # --- loss -------------------------------------------------------------
 

@@ -188,7 +188,7 @@ class Run:
 
     @torch.no_grad()
     def predict(self, loader: Iterable, best: bool = True) -> list:
-        """`task.decode_predictions` for every batch, on the CPU. Under DDP: of this process's part of the data."""
+        """`task.predict` for every batch, on the CPU. Under DDP: of this process's part of the data."""
         if best:
             self.load_best()
         state = self.trainer.state

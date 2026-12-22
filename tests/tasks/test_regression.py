@@ -39,18 +39,18 @@ def test_unknown_loss_is_rejected_at_construction():
 
 # --- targets ---------------------------------------------------------------------
 
-def test_preprocess_targets_reshapes_scalars_to_column_and_casts_to_float():
+def test_target_values_reshapes_scalars_to_column_and_casts_to_float():
     task = RegressionTask()
-    out = task.preprocess_targets({"values": torch.tensor([1, 2, 3])})
-    assert out["values"].dtype == torch.float32
-    assert torch.equal(out["values"], torch.tensor([[1.0], [2.0], [3.0]]))
+    out = task.values({"values": torch.tensor([1, 2, 3])})
+    assert out.dtype == torch.float32
+    assert torch.equal(out, torch.tensor([[1.0], [2.0], [3.0]]))
 
 
-def test_preprocess_targets_keeps_multi_output_and_accepts_raw_tensor_and_custom_key():
+def test_target_values_keeps_multi_output_and_accepts_raw_tensor_and_custom_key():
     multi = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
-    assert torch.equal(RegressionTask().preprocess_targets(multi)["values"], multi)
+    assert torch.equal(RegressionTask().values(multi), multi)
     task = RegressionTask(RegressionTaskConfig(target_key="redshift"))
-    assert torch.equal(task.preprocess_targets({"redshift": multi})["values"], multi)
+    assert torch.equal(task.values({"redshift": multi}), multi)
 
 
 # --- losses ----------------------------------------------------------------------
@@ -64,21 +64,21 @@ def test_losses_match_torch_reference(loss, reference):
     task = RegressionTask(RegressionTaskConfig(loss=loss, huber_delta=0.5))
     pred = torch.tensor([[0.0, 1.0], [2.0, -1.0]])
     true = torch.tensor([[0.5, 1.0], [0.0, 1.0]])
-    losses = task.compute_losses(HeadOutput(values=pred), {"values": true})
+    losses = task.step(nn.Identity(), {"inputs": pred, "targets": {"values": true}}).losses
     assert list(losses) == [f"{loss}_loss"]
     torch.testing.assert_close(losses[f"{loss}_loss"], reference(pred, true))
 
 
 def test_mse_value_by_hand():
     task = RegressionTask()
-    losses = task.compute_losses(HeadOutput(values=torch.tensor([[1.0], [3.0]])), {"values": torch.tensor([[0.0], [0.0]])})
+    losses = task.step(nn.Identity(), {"inputs": torch.tensor([[1.0], [3.0]]), "targets": torch.zeros(2)}).losses
     assert losses["mse_loss"].item() == pytest.approx((1 + 9) / 2)
 
 
 def test_shape_mismatch_between_head_and_targets_is_a_clear_error():
     task = RegressionTask()
     with pytest.raises(ValueError, match="num_outputs"):
-        task.compute_losses(HeadOutput(values=torch.zeros(4, 2)), {"values": torch.zeros(4, 1)})
+        task.step(nn.Identity(), {"inputs": torch.zeros(4, 2), "targets": torch.zeros(4, 1)})
 
 
 # --- run_step stages --------------------------------------------------------------
@@ -95,7 +95,7 @@ def test_run_step_per_stage():
     val = task.run_step(model, batch, stage="val")
     expected_mae = (model(batch["inputs"]).values - batch["targets"]["values"][:, None]).abs().mean().item()
     assert val.metrics["mae"] == pytest.approx(expected_mae)
-    assert val.predictions.shape == (4, 1)
+    assert val.raw_predictions.shape == (4, 1)
 
     predict = task.run_step(model, {"inputs": batch["inputs"]}, stage="predict")
     assert predict.loss is None and predict.predictions.shape == (4, 1)
@@ -103,21 +103,21 @@ def test_run_step_per_stage():
 
 def test_missing_targets_rejected_outside_predict():
     task = RegressionTask()
-    with pytest.raises(ValueError, match="targets"):
-        task.validate_batch({"inputs": torch.zeros(2, 3)}, stage="train")
-    task.validate_batch({"inputs": torch.zeros(2, 3)}, stage="predict")   # fine
+    with pytest.raises(KeyError, match="targets"):
+        task.run_step(nn.Identity(), {"inputs": torch.zeros(2, 3)}, stage="train")
+    task.run_step(nn.Identity(), {"inputs": torch.zeros(2, 3)}, stage="predict")   # fine
 
 
 def test_head_without_values_is_rejected():
     task = RegressionTask()
     with pytest.raises(ValueError, match="values"):
-        task.validate_predictions(HeadOutput(logits=torch.zeros(2, 3)))
+        task.run_step(lambda x: HeadOutput(logits=x), {"inputs": torch.zeros(2, 3), "targets": torch.zeros(2)})
 
 
 # --- evaluator --------------------------------------------------------------------
 
 def _output(pred, true, loss):
-    return TaskStepOutput(loss=torch.tensor(loss), predictions=torch.tensor(pred), targets={"values": torch.tensor(true)})
+    return TaskStepOutput(loss=torch.tensor(loss), raw_predictions=torch.tensor(pred), targets=torch.tensor(true))
 
 
 def test_evaluator_is_exact_over_unequal_batches_and_multiple_outputs():
@@ -194,8 +194,3 @@ def test_trainer_learns_linear_targets_and_reports_dataset_metrics():
     assert after["mae"] < 0.05 < before["mae"]
     assert after["r2"] > 0.99
     assert trainer.storage.latest()["val_r2"] == pytest.approx(after["r2"])
-
-
-def test_batches_need_inputs_and_targets():
-    with pytest.raises(ValueError, match="'inputs'"):
-        RegressionTask().validate_batch({})

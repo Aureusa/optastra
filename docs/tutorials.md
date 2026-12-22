@@ -243,18 +243,9 @@ task = Task.create("regression_task", loss="huber")        # "mse" (default) | "
   per-batch values.
 
 A new *kind of prediction* (multi-label, segmentation, ...) is a new Task.
-`optastra/tasks/regression.py` is written as a compact template:
-
-- a **Task** implementing the `run_step` pieces (`split_inputs_targets`,
-  `preprocess_targets`, `compute_losses`, `compute_metrics`,
-  `decode_predictions`, ...), declaring its collate and the `HeadOutput`
-  fields it needs;
-- an **Evaluator** (`reset` / `process` / `summarize`) for dataset-level
-  metrics. `Trainer.evaluate()` feeds every batch to the Task's evaluator;
-- a matching **Head** if no existing one produces the right `HeadOutput`
-  field (here `heads/regression.py`).
-
-The model, Trainer and hooks need no changes.
+It needs one method, `step(model, batch)`, which returns the loss. Add `metrics`
+to report more than the loss. The [recipe](extending.md#recipe-add-a-new-task)
+is a complete example of about 15 lines; the model, Trainer and hooks need no changes.
 
 ## 8. Customize training: hooks, checkpoints, resuming
 

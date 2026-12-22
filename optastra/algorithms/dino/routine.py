@@ -94,7 +94,7 @@ class DINOTask(Algorithm):
     def __init__(self, cfg: DINOConfig = DINOConfig()):
         self.cfg = cfg
         self.min_views = max(2, cfg.num_global_views)
-        self.step = 0   # optimizer steps taken so far -- drives every schedule
+        self.steps_done = 0   # optimizer steps taken so far -- drives every schedule
 
     def build_model(self) -> DINOModel:
         cfg = self.cfg
@@ -132,23 +132,23 @@ class DINOTask(Algorithm):
         model = getattr(state.model, "_orig_mod", state.model)   # unwrap torch.compile
         if not isinstance(model, DINOModel):
             raise TypeError(f"DINOTask expects a DINOModel, got {type(model).__name__}.")
-        momentum = self.momentum_at(self.step, self.cfg.total_steps or state.max_iter)
+        momentum = self.momentum_at(self.steps_done, self.cfg.total_steps or state.max_iter)
         model.update_teacher(momentum)
-        if self.step < self.cfg.freeze_prototypes_steps:
+        if self.steps_done < self.cfg.freeze_prototypes_steps:
             # Zero gradients still advance Adam's step count, with an empty second moment: the first
             # updates after a long freeze would be several times too large. Forget them, as if skipped.
             for head in (model.student_head, model.student_patch_head):
                 if head is not None:
                     state.optimizer.state.pop(head.prototypes, None)
         state.storage.put_scalar("dino_momentum", momentum)
-        state.storage.put_scalar("dino_teacher_temp", self.teacher_temp_at(self.step))
-        self.step += 1
+        state.storage.put_scalar("dino_teacher_temp", self.teacher_temp_at(self.steps_done))
+        self.steps_done += 1
 
     def state_dict(self) -> dict:
-        return {"step": self.step}
+        return {"step": self.steps_done}
 
     def load_state_dict(self, state: dict) -> None:
-        self.step = state["step"]
+        self.steps_done = state["step"]
 
     # --- step ---------------------------------------------------------------
     def validate_batch(self, batch: Mapping[str, Any], stage="train"):
@@ -163,8 +163,8 @@ class DINOTask(Algorithm):
     def forward_model(self, model, inputs: list[torch.Tensor]) -> dict:
         return model(
             inputs,
-            teacher_temp=self.teacher_temp_at(self.step),
-            freeze_prototypes=self.step < self.cfg.freeze_prototypes_steps,
+            teacher_temp=self.teacher_temp_at(self.steps_done),
+            freeze_prototypes=self.steps_done < self.cfg.freeze_prototypes_steps,
         )
 
     def validate_predictions(self, raw_preds: dict) -> None:

@@ -56,9 +56,10 @@ Dataset -> Sample -> Transform(s) -> CollateFn (chosen by task.collate) -> batch
 
 model:  images -> Backbone -> FeatureMaps -> Neck(s) -> FeatureMaps -> Head -> HeadOutput
                                                   \-> Decoder -> FeatureMaps(patch_tokens) -> Head
-task:   validate_batch -> split_inputs_targets -> preprocess_targets -> forward_model
+task:   Task.step(model, batch) -> Step(loss, losses, pred, target); optional metrics(pred, target) -> {name: (sum, count)}
+        StagedTask (detection, SSL): validate_batch -> split_inputs_targets -> preprocess_targets -> forward_model
         -> validate_predictions -> compute_losses -> reduce_losses -> compute_metrics -> decode_predictions
-        => TaskStepOutput(loss, losses, metrics, predictions, raw_predictions, targets)
+        both => TaskStepOutput(loss, losses, metrics, predictions, raw_predictions, targets), which the Trainer reads
 ```
 
 The types that connect the parts are in `optastra/nn/features.py`:
@@ -129,7 +130,7 @@ Neck.create("fpn", backbone.out_spec, out_channels=128)   # SpecFactory: entrypo
 | `ProposalGenerator`, `RegionExtractor` | `proposal_generators/`, `region_extractors/` | SpecFactory | RPN; ROIAlign |
 | `DetectionCriterion` (`criterion`), `Matcher`, `Sampler`, `Postprocessor` | `detection/` | Factory | parts used by the detection tasks |
 | `Task` | `tasks/` | Factory | plain object, not an `nn.Module` |
-| `Algorithm` | `algorithms/` | Factory | SSL method: a `Task` subclass with its own registry |
+| `Algorithm` | `algorithms/` | Factory | SSL method: a `StagedTask` subclass with its own registry |
 | `PatchMasker` (`patch_masker`) | `algorithms/masking.py` | Factory | callable `(batch_size, grid) -> (B, N)` bool mask, for `ibot` |
 | `Optimizer` | `optim/` | custom `create(name, model, *, param_groups=None, lr_multipliers=None, **cfg)` | a real `torch.optim` optimizer |
 | `Scheduler` | `optim/` | custom `create(name, optimizer, **cfg)` | a real `LRScheduler` |
@@ -180,11 +181,14 @@ YAML-safe) and `tests/backbones/test_out_spec_contract.py` (measured channels an
 Extra rules by type:
 
 - **Backbone**: support `in_channels`. Emit levels with correct strides so FPN and ROIAlign work.
-- **Task**: start from `tasks/regression.py`. Set `required_fields` and `collate`. If the logic lives in a
-  criterion and postprocessor, subclass `CriterionBasedTask`. For metrics that are not per-batch means,
-  return an Evaluator from `build_evaluator()` that accumulates sums and implements `sync()` with
-  `sum_across_processes`; distributed evaluation raises without `sync()`.
-- **Algorithm**: implement `build_model()`. Put EMA and schedules in `after_optimizer_step(state)` and
+- **Task**: subclass `Task` and write `step`; `tasks/classification.py` is the model. `metrics` returns (sum, count)
+  pairs, never means, so that results are exact over batches and processes. Read the model output with `read_output`.
+  `.predictions` is filled only for stage "predict" (`Task.predict`); evaluators read `raw_predictions`. For a metric
+  that is not a ratio of two sums (`RegressionEvaluator`), return an Evaluator from `build_evaluator()` with `sync()`
+  through `sum_across_processes`; distributed evaluation raises without it. Do not name an attribute `step`, `metrics`,
+  `summarize` or `predict`. Use `StagedTask` only for families that share stages; if the logic lives in a criterion and
+  postprocessor, subclass `CriterionBasedTask`.
+- **Algorithm** (a `StagedTask`): implement `build_model()`. Put EMA and schedules in `after_optimizer_step(state)` and
   resumable state in `state_dict()`. Use `build_encoder` and `encode_pooled` from `algorithms/base.py`.
 - **Architecture**: take parts as `component_field`s, chain `out_spec` -> `in_spec`, and call
   `resolve_image_sizes`. `DetectionTask` calls `model(images, rois=, image_sizes=, gt_boxes=)` with only

@@ -62,14 +62,8 @@ def test_classification_task_val_step_computes_accuracy_and_predictions():
     assert output.loss is not None
     assert "accuracy" in output.metrics
     assert output.metrics["accuracy"] == pytest.approx(2 / 3)
-    assert torch.equal(output.predictions, torch.tensor([0, 1, 0]))
-
-
-def test_classification_task_validate_batch_rejects_missing_keys():
-    task = ClassificationTask(ClassificationTaskConfig())
-
-    with pytest.raises(ValueError, match="Batch must contain 'inputs' and 'targets' keys"):
-        task.validate_batch({"inputs": torch.randn(2, 4)}, stage="train")
+    assert output.metric_sums["accuracy"] == (2, 3)
+    assert torch.equal(output.raw_predictions.argmax(1), torch.tensor([0, 1, 0]))
 
 
 def test_registered_preset_matches_dataclass_defaults():
@@ -89,7 +83,7 @@ def test_run_step_applies_no_precision_policy_of_its_own():
         warnings.simplefilter("error")
         output = task.run_step(model, batch, stage="val")
 
-    assert output.raw_predictions.logits.dtype == torch.float32
+    assert output.raw_predictions.dtype == torch.float32
     assert output.loss.dtype == torch.float32
 
 
@@ -123,8 +117,8 @@ def test_mixed_labels_interpolate_the_two_losses():
     task = ClassificationTask(ClassificationTaskConfig(label_smoothing=0.1))
     logits = torch.randn(4, 3)
     a, b = torch.tensor([0, 1, 2, 0]), torch.tensor([2, 2, 1, 0])
-    targets = task.preprocess_targets({"labels": a.int(), "labels_b": b.int(), "lam": 0.3})
-    loss = task.compute_losses(HeadOutput(logits=logits), targets)["ce_loss"]
+    batch = {"inputs": logits, "targets": {"labels": a.int(), "labels_b": b.int(), "lam": 0.3}}
+    loss = task.step(nn.Identity(), batch).losses["ce_loss"]
     # cross-entropy is linear in the target distribution, so this equals one loss on mixed (smoothed) targets
     onehot = 0.3 * torch.eye(3)[a] + 0.7 * torch.eye(3)[b]
     soft = 0.9 * onehot + 0.1 / 3
@@ -137,12 +131,14 @@ def test_predict_needs_inputs_only_and_returns_classes():
     out = task.run_step(lambda x: HeadOutput(logits=logits), {"inputs": torch.zeros(2, 1)}, stage="predict")
     assert out.loss is None and out.targets is None and out.metrics == {}
     assert out.predictions.tolist() == [1, 0]
-    with pytest.raises(ValueError, match="inputs"):
+    with pytest.raises(KeyError, match="inputs"):
         task.run_step(None, {}, stage="predict")
 
 
 def test_targets_may_be_a_bare_label_tensor():
-    assert ClassificationTask().preprocess_targets(torch.tensor([1, 0], dtype=torch.int32))["labels"].dtype == torch.long
+    logits, labels = torch.randn(2, 3), torch.tensor([1, 0], dtype=torch.int32)
+    out = ClassificationTask().run_step(nn.Identity(), {"inputs": logits, "targets": labels}, "val")
+    assert out.loss.item() == pytest.approx(F.cross_entropy(logits, labels.long()).item())
 
 
 @pytest.mark.parametrize("reduction", ["mean", "sum"])
@@ -161,7 +157,8 @@ def test_evaluated_loss_is_the_per_sample_mean_for_every_reduction(reduction):
 
 def test_model_output_type_and_fields_are_checked():
     task = ClassificationTask()
+    batch = {"inputs": torch.zeros(1, 2), "targets": torch.tensor([0])}
     with pytest.raises(TypeError, match="HeadOutput"):
-        task.validate_predictions(torch.zeros(1))
+        task.run_step(lambda x: {"logits": x}, batch)
     with pytest.raises(ValueError, match="logits"):
-        task.validate_predictions(HeadOutput())
+        task.run_step(lambda x: HeadOutput(values=x), batch)

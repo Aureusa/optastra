@@ -256,7 +256,7 @@ def test_batch_transforms_run_in_order_before_the_task_sees_the_batch():
 def test_label_mixing_reaches_the_loss(name):
     trainer = _trainer([BatchTransformHook([BatchTransform.create(name, p=1.0)])])
     trainer.train([_batch()], max_iter=1)
-    targets, logits = trainer.state.last_output.targets, trainer.state.last_output.raw_predictions.logits
+    targets, logits = trainer.state.last_output.targets, trainer.state.last_output.raw_predictions
     ce = nn.functional.cross_entropy
     expected = targets["lam"] * ce(logits, targets["labels"]) + (1 - targets["lam"]) * ce(logits, targets["labels_b"])
     assert trainer.state.last_output.loss.item() == pytest.approx(expected.item(), rel=1e-6)

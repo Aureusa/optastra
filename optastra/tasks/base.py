@@ -10,20 +10,32 @@ from ..core.factory import Factory
 from ..core.registry import FamilyRegistry
 
 
-__all__ = ["Task", "TaskStepOutput", "Stage", "Evaluator", "MeanMetricEvaluator", "infer_batch_size"]
+__all__ = ["Task", "Step", "TaskStepOutput", "Stage", "Evaluator", "MeanMetricEvaluator", "SumCountEvaluator",
+           "infer_batch_size", "read_output"]
 
 
 Stage = Literal["train", "val", "test", "predict"]
 
 
 @dataclass
+class Step:
+    """What `Task.step` returns for one batch. Only `loss` is required."""
+    loss: torch.Tensor                                             # scalar to minimise
+    losses: dict[str, torch.Tensor] = field(default_factory=dict)  # its parts, logged by name
+    pred: Any = None                                               # handed to `Task.metrics`
+    target: Any = None                                             # handed to `Task.metrics`
+
+
+@dataclass
 class TaskStepOutput:
+    """What the Trainer, evaluators and hooks read. `Task.run_step` fills it in."""
     loss: torch.Tensor | None
     losses: dict[str, torch.Tensor] = field(default_factory=dict)
     metrics: dict[str, torch.Tensor | float] = field(default_factory=dict)
     predictions: Any = None         # decoded, user-facing
-    raw_predictions: Any = None     # model output, optional for debugging
-    targets: Any = None             # preprocessed targets, optional
+    raw_predictions: Any = None     # `Step.pred`; for a StagedTask the model output
+    targets: Any = None             # `Step.target`; for a StagedTask the preprocessed targets
+    metric_sums: dict[str, tuple[float, float]] = field(default_factory=dict)   # `Task.metrics`: (sum, count)
 
 
 class Evaluator(Protocol):
@@ -36,8 +48,9 @@ class Evaluator(Protocol):
             evaluator.process(task.run_step(model, batch, "val"), batch)
         results = evaluator.summarize()   # e.g. {"accuracy": 0.91, "total_loss": 0.32}
 
-    Keeping this separate from `compute_metrics` matters for any metric that
-    isn't a per-batch mean (accuracy over unequal batches, mAP, ...).
+    Most tasks need not write one: the default adds up the (sum, count) pairs
+    of `Task.metrics`. Write one for a metric that is not a ratio of two sums
+    (R^2 per output, mAP, ...).
 
     Multi-process (DDP) evaluation: each process evaluates its own shard, then
     `Trainer.evaluate()` calls `sync()` before `summarize()`. `sync()` must
@@ -68,8 +81,56 @@ def infer_batch_size(batch: Mapping[str, Any]) -> int:
     return 1
 
 
+def read_output(output: Any, name: str) -> torch.Tensor:
+    """The tensor a model predicted: field `name` of a `HeadOutput`, or the output itself if the model is a
+    plain `nn.Module` that returns a tensor."""
+    if torch.is_tensor(output):
+        return output
+    if not isinstance(output, HeadOutput):
+        raise TypeError(f"The model must return a tensor or a HeadOutput with '{name}', got {type(output).__name__}.")
+    value = getattr(output, name)
+    if value is None:
+        raise ValueError(f"The model's HeadOutput has no '{name}'. Does the head fit the task?")
+    return value
+
+
+class SumCountEvaluator:
+    """Default Evaluator of a `Task`: adds up the (sum, count) pairs of `Task.metrics` over batches and
+    processes, divides, and passes the means through `Task.summarize`. So the results are exact whatever the
+    batch sizes, also when a metric counts only some of the samples. The loss ("total_loss") is averaged with
+    the batch sizes as weights, unless `Task.metrics` returns its own "total_loss"."""
+
+    def __init__(self, summarize=lambda means: means):
+        self._summarize = summarize
+        self.reset()
+
+    def reset(self) -> None:
+        self._sums: dict[str, float] = defaultdict(float)
+        self._counts: dict[str, float] = defaultdict(float)
+
+    def process(self, output: TaskStepOutput, batch: Mapping[str, Any]) -> None:
+        pairs = dict(output.metric_sums)
+        if output.loss is not None and "total_loss" not in pairs:
+            n = infer_batch_size(batch)
+            pairs["total_loss"] = (float(output.loss) * n, n)
+        for name, (total, count) in pairs.items():
+            self._sums[name] += total
+            self._counts[name] += count
+
+    def sync(self) -> None:
+        """Add up every process's sums and counts (multi-process evaluation)."""
+        total = sum_across_processes({(kind, k): v for kind, d in (("sum", self._sums), ("count", self._counts))
+                                      for k, v in d.items()})
+        self._sums = defaultdict(float, {k: v for (kind, k), v in total.items() if kind == "sum"})
+        self._counts = defaultdict(float, {k: v for (kind, k), v in total.items() if kind == "count"})
+
+    def summarize(self) -> dict[str, float]:
+        means = {k: self._sums[k] / self._counts[k] for k in self._sums if self._counts[k] > 0}
+        return self._summarize(means) if means else {}
+
+
 class MeanMetricEvaluator:
-    """Default Evaluator: sample-weighted mean of `output.loss` (reported as
+    """Evaluator of a `StagedTask`: sample-weighted mean of `output.loss` (reported as
     "total_loss") and every entry of `output.metrics`. Each batch is weighted
     by its size, so the result equals the per-sample mean over the whole
     dataset even when the last batch is smaller -- assuming each per-batch
@@ -104,45 +165,66 @@ class MeanMetricEvaluator:
 
 
 class Task(ABC, Factory["Task"]):
-    """Owns what is computed for a batch: splitting inputs/targets, the
-    forward pass, losses, metrics and decoding. It is deliberately free of
-    runtime policy -- mixed precision (autocast), gradient accumulation,
-    clipping and devices are the Trainer's job, so `run_step` behaves the
-    same on CPU, on GPU, and under any precision the Trainer wraps it in."""
+    """What is computed for a batch. A new task is one method:
 
-    required_fields: tuple[str, ...] = ()
+        class FocalTask(Task):
+            def __init__(self, cfg): self.cfg = cfg
+
+            def step(self, model, batch):
+                logits, labels = read_output(model(batch["inputs"]), "logits").float(), batch["targets"]["labels"]
+                ce = F.cross_entropy(logits, labels, reduction="none")
+                return Step(((1 - (-ce).exp()) ** self.cfg.gamma * ce).mean(), pred=logits, target=labels)
+
+            def metrics(self, logits, labels):          # optional
+                return {"accuracy": ((logits.argmax(1) == labels).sum(), len(labels))}
+
+        Task.register(FocalTask, config=FocalConfig(), name="focal")
+
+    `metrics`, `summarize` and `predict` are optional, as are `collate` (how samples become a batch) and the
+    per-step state at the bottom. A task is free of runtime policy: mixed precision, gradient accumulation,
+    clipping and devices are the Trainer's job.
+
+    `StagedTask` is the longer form, which splits `step` into named stages that subclasses can override one by one.
+    """
+
     collate: str = "default_collate"
     _registry = FamilyRegistry("task")
 
+    @abstractmethod
+    def step(self, model, batch: Mapping[str, Any]) -> Step:
+        """Forward pass and loss for one batch, in training and in validation."""
+
+    def metrics(self, pred: Any, target: Any) -> dict[str, tuple[Any, Any]]:
+        """Metrics of one validation batch as {name: (sum, count)}, from the `pred` and `target` of `step`.
+        They are added up over batches and processes before dividing. A count of 0 leaves the batch out."""
+        return {}
+
+    def summarize(self, means: dict[str, float]) -> dict[str, float]:
+        """Last change to the metrics of a whole validation pass, e.g. a square root or a mean over classes."""
+        return means
+
+    def predict(self, model, batch: Mapping[str, Any]) -> Any:
+        """What `run.predict()` returns for a batch, which may have no targets. Default: the model output."""
+        return model(batch["inputs"])
+
+    # --- what the Trainer calls ---
     def run_step(self, model, batch: Mapping[str, Any], stage: Stage = "train") -> TaskStepOutput:
-        self.validate_batch(batch, stage)
-        inputs, raw_targets = self.split_inputs_targets(batch, stage)
-        targets = self.preprocess_targets(raw_targets) if raw_targets is not None else None
-
-        raw_preds = self.forward_model(model, inputs)
-        self.validate_predictions(raw_preds)
-
-        losses, total_loss = {}, None
-        if stage in ("train", "val") and targets is not None:
-            losses = self.compute_losses(raw_preds, targets)
-            total_loss = self.reduce_losses(losses)
-
-        metrics = {}
-        if stage in ("val", "test") and targets is not None:
-            metrics = self.compute_metrics(raw_preds, targets)
-
-        decoded = None
-        if stage in ("val", "test", "predict"):
-            decoded = self.decode_predictions(raw_preds)
-
-        return TaskStepOutput(loss=total_loss, losses=losses, metrics=metrics,
-                               predictions=decoded, raw_predictions=raw_preds, targets=targets)
+        if stage == "predict":
+            return TaskStepOutput(loss=None, predictions=self.predict(model, batch))
+        out = self.step(model, batch)
+        if not isinstance(out, Step):
+            raise TypeError(f"{type(self).__name__}.step must return a Step(loss, ...), got {type(out).__name__}.")
+        sums = {}
+        if stage != "train":
+            with torch.no_grad():
+                sums = {k: (float(total), float(count)) for k, (total, count) in self.metrics(out.pred, out.target).items()}
+        return TaskStepOutput(
+            loss=out.loss, losses=out.losses, raw_predictions=out.pred, targets=out.target, metric_sums=sums,
+            metrics={k: total / count for k, (total, count) in sums.items() if count and k != "total_loss"})
 
     def build_evaluator(self) -> Evaluator:
-        """Fresh Evaluator for one eval pass. The default averages loss and
-        `compute_metrics` output weighted by batch size; override for metrics
-        that need dataset-level accumulation (counts, mAP, ...)."""
-        return MeanMetricEvaluator()
+        """Fresh Evaluator for one validation pass. Override only for metrics that are not a ratio of two sums."""
+        return SumCountEvaluator(self.summarize)
 
     # --- per-step state: override for tasks that change during training ---
     def after_optimizer_step(self, state) -> None:
@@ -156,53 +238,6 @@ class Task(ABC, Factory["Task"]):
 
     def load_state_dict(self, state: dict) -> None:
         pass
-
-    def validate_predictions(self, raw_preds: Any) -> None:
-        if not isinstance(raw_preds, HeadOutput):
-            raise TypeError(f"Model output must be a HeadOutput, got {type(raw_preds)}.")
-        missing = [f for f in self.required_fields if getattr(raw_preds, f, None) is None]
-        if missing:
-            raise ValueError(f"{type(self).__name__} requires {missing}, got {raw_preds}.")
-
-    @abstractmethod
-    def validate_batch(self, batch: Mapping[str, Any], stage: Stage = "train"):
-        """Validate the batch structure and contents for the given stage."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def split_inputs_targets(self, batch: Mapping[str, Any], stage: Stage = "train") -> tuple[Mapping[str, Any], Mapping[str, Any]]:
-        """Split the batch into inputs and raw targets."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def preprocess_targets(self, raw_targets: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Preprocess raw targets into a format suitable for loss computation."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def forward_model(self, model, inputs: Mapping[str, Any]) -> Any:
-        """Forward pass through the model."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def compute_losses(self, raw_preds: Any, targets: Mapping[str, Any]) -> dict[str, torch.Tensor]:
-        """Compute losses based on raw predictions and targets."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def reduce_losses(self, losses: dict[str, torch.Tensor]) -> torch.Tensor:
-        """Reduce multiple loss components into a single scalar loss."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def compute_metrics(self, raw_preds: Any, targets: Mapping[str, Any]) -> dict[str, torch.Tensor | float]:
-        """Compute metrics based on raw predictions and targets."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def decode_predictions(self, raw_preds: Any) -> Any:
-        """Decode raw predictions into a user-facing format."""
-        raise NotImplementedError
 
 
 # TODO: Implement a MultiTask class that combines several tasks

@@ -233,7 +233,10 @@ registration order.
 
 ### Runtime policy lives in the Trainer, not the Task
 
-A `Task` is pure: targets -> forward -> losses / metrics / decoding. How a
+A `Task` is pure: `step(model, batch)` returns a `Step` with the loss, and the
+optional `metrics` returns sums and counts (see
+[Extending](extending.md#recipe-add-a-new-task)). `StagedTask` splits the step
+into smaller methods; detection and the SSL algorithms use it. How a
 step is *executed* is configured on the `Trainer`:
 
 ```python
@@ -304,9 +307,10 @@ Resuming is exact when the checkpoint was written at the end of an epoch
 `trainer.evaluate(loader)` makes exactly one pass over the loader and
 feeds every `TaskStepOutput` to the task's `Evaluator`
 (`task.build_evaluator()`: `reset()` / `process(output, batch)` /
-`summarize()`). The default evaluator averages `loss` and
-`compute_metrics` weighted by batch size; `ClassificationTask` counts
-correct / total. The results are written to `EventStorage` once, as
+`summarize()`). The default evaluator adds up the (sum, count) pairs of
+`Task.metrics` over batches and processes, so accuracy is correct / total; the
+loss is weighted by batch size. A `StagedTask` averages its per-batch
+`compute_metrics` weighted by batch size. The results are written to `EventStorage` once, as
 `val_<name>` (e.g. `val_accuracy`, `val_total_loss`), and copied to
 `state.eval_results` before the `after_eval` hooks run --
 `BestMetricTracker`, `EarlyStoppingHook` and `JSONWriterHook` (an
