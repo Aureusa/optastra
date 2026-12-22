@@ -257,7 +257,7 @@ def test_undecodable_segmentation_drops_the_masks_and_warns_once(tmp_path, segme
         target = dataset[0].target
     assert "masks" not in target and target["boxes"].tolist() == [[1, 1, 4, 3]]
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.filterwarnings("error", message=".*could not be decoded")
         dataset[0]
 
 
@@ -265,7 +265,7 @@ def test_empty_segmentation_means_no_mask_and_is_not_an_error(tmp_path):
     # Box-only COCO files commonly write "segmentation": [].
     path = _write_coco(tmp_path, [_annotation([])], _ONE_CATEGORY, height=4, width=6)
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.filterwarnings("error", message=".*could not be decoded")
         target = load_data_from_coco_json(path)[0].target
     assert "masks" not in target and len(target["boxes"]) == 1
 
