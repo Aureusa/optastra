@@ -59,7 +59,7 @@ transform = Compose(["to_float", "random_hflip", {"name": "random_rotation", "de
 | `detection_task` | `boxes` (N, 4) as x1, y1, x2, y2 in pixels; `labels` (N,) from 0; `masks` (N, H, W) for Mask R-CNN |
 | `point_detection_task` | `points` (N, 2) as x, y in pixels |
 
-`to_float` scales 8- and 16-bit integer images to 0..1 and leaves floating point images as they are.
+`to_float` scales uint8 and uint16 images to 0..1. Floating point images and signed integers keep their values.
 
 **Options of `fit` you will want**
 
