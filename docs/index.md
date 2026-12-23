@@ -1,4 +1,4 @@
-# Optastra
+<h1><img src="assets/banner.svg" alt="Optastra"></h1>
 
 A modular computer vision framework in PyTorch, for research. You put a model together from named parts, train it with
 one call, and write only the part that is new.

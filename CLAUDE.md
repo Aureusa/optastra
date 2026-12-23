@@ -11,6 +11,7 @@ the Trainer knows nothing about models.
 This file holds what you need before editing. Further reading:
 
 - `docs/guide.md`: how a user trains, predicts, pretrains, detects and uses several GPUs, with `fit`
+- `docs/assets/`: the logo (`logo`, `wordmark`, `banner`, `favicon`; `-dark` is for dark backgrounds)
 - `docs/extending.md`: how the parts fit together and a recipe per component type
 - `examples/README.md`: index of runnable CPU scripts; `01` is a full training run, `07` is DETR
 - The docstring of `Trainer`: options, DDP, order of hook events

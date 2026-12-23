@@ -6,6 +6,8 @@ repo_name: Aureusa/optastra
 
 theme:
   name: material
+  logo: assets/logo-dark.svg
+  favicon: assets/favicon.svg
   palette:
     - scheme: slate
       primary: indigo

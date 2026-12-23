@@ -58,8 +58,17 @@ def test_links_between_pages_and_to_files_exist():
             if anchor:
                 titles = re.findall(r"^#+ (.+)$", re.sub(r"```.*?```", "", path.read_text(), flags=re.S), flags=re.M)
                 assert anchor in map(slug, titles), f"{page.name} links to {target}#{anchor}"
+        for image in re.findall(r"""<(?:img|source)[^>]* (?:src|srcset)="(?!https?:)([^"]+)\"""", text):
+            assert (page.parent / image).exists(), f"{page.name} shows {image}"
         for name in re.findall(r"`((?:examples|optastra|tests|docs)/[\w./]+)`", text):
             assert (ROOT / name).exists(), f"{page.name} names {name}"
+
+
+def test_the_site_logo_and_tab_icon_exist():
+    paths = re.findall(r"^  (?:logo|favicon): (\S+)$", (ROOT / "mkdocs.yml").read_text(), flags=re.M)
+    assert len(paths) == 2
+    for path in paths:
+        assert (ROOT / "docs" / path).exists(), f"mkdocs.yml names {path}"
 
 
 def test_the_api_page_lists_every_public_module():
